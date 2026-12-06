@@ -1,22 +1,63 @@
-const MESSAGE_SELECTOR = '[data-message-author-role][data-message-id]';
-const STOP_SELECTOR = 'button[data-testid="stop-button"]';
-const SEND_SELECTOR = 'button[data-testid="send-button"]';
+const webAdapters = {
+  'chatgpt.com': {
+    thread: /^\/c\/[\w-]+\/?$/,
+    message: '[data-message-author-role][data-message-id]',
+    role: node => node.dataset.messageAuthorRole,
+    id: node => node.dataset.messageId,
+    content: '.markdown, .whitespace-pre-wrap',
+    composer: '#prompt-textarea',
+    send: () => document.querySelector('button[data-testid="send-button"]'),
+    stop: () => document.querySelector('button[data-testid="stop-button"]'),
+  },
+  'chat.deepseek.com': {
+    thread: /^\/a\/chat\/s\/[\w-]+\/?$/,
+    message: 'div.ds-message',
+    role: node => node.querySelector('.ds-markdown') ? 'assistant' : 'user',
+    id: node => node.id,
+    content: '.ds-markdown',
+    composer: 'textarea#chat-input, textarea[placeholder="Message DeepSeek"], textarea',
+    send: editor => {
+      for (let root = editor.parentElement, level = 0; root && level < 7; root = root.parentElement, level++) {
+        const button = root.querySelector('[aria-label="Send" i], [aria-label="发送"], [data-testid="send-button"]');
+        if (button) return button;
+        const controls = [...root.querySelectorAll('.ds-icon-button[role="button"][aria-disabled][class*="primary"]')]
+          .filter(control => control.getClientRects().length);
+        if (controls.length === 1) return controls[0];
+      }
+      return null;
+    },
+    stop: () => document.querySelector('textarea#chat-input:disabled, textarea[placeholder="Message DeepSeek"]:disabled, [aria-label="Stop generating" i], [aria-label="停止生成"], .ds-markdown--streaming'),
+  },
+  'gemini.google.com': {
+    thread: /^\/app\/[\w-]+\/?$/,
+    message: '.conversation-container user-query, .conversation-container model-response',
+    role: node => node.matches('user-query') ? 'user' : 'assistant',
+    id: node => node.id || node.closest('.conversation-container')?.id,
+    content: 'message-content .markdown, .query-text, .query-text-line',
+    composer: '.ql-editor[role="textbox"][contenteditable="true"]',
+    send: editor => editor.closest('input-container')?.querySelector('button:has(mat-icon[fonticon="arrow_upward"]), button.send-button:not(.stop-button)'),
+    stop: () => document.querySelector('input-container button:has(mat-icon[fonticon="stop"]), input-container button.stop-button'),
+  },
+};
+const adapter = webAdapters[location.hostname];
 const EDIT_SELECTOR = 'button[data-testid="edit-message-button"], button[data-testid="edit-button"], button[aria-label="Edit message"], button[aria-label="编辑消息"]';
 const wait = (milliseconds) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 function currentThread() {
-  return /^\/c\/[a-z0-9-]+\/?$/i.test(location.pathname)
+  return adapter?.thread.test(location.pathname)
     ? `${location.origin}${location.pathname.replace(/\/$/, '')}` : null;
 }
 
 function getMessages() {
-  return [...document.querySelectorAll(MESSAGE_SELECTOR)]
-    .filter(node => ['user', 'assistant'].includes(node.dataset.messageAuthorRole) && node.getClientRects().length);
+  return [...document.querySelectorAll(adapter.message)]
+    .filter(node => ['user', 'assistant'].includes(adapter.role(node)) && node.getClientRects().length);
 }
 
 function messageContent(node) {
-  const content = node.querySelector('.markdown, .whitespace-pre-wrap') ?? node;
-  const clone = content.cloneNode(true);
+  const content = location.hostname === 'chat.deepseek.com' && adapter.role(node) === 'assistant'
+    ? [...node.querySelectorAll(adapter.content)].find(candidate => !candidate.closest('.ds-think-content'))
+    : node.querySelector(adapter.content);
+  const clone = (content ?? node).cloneNode(true);
   clone.querySelectorAll('button, script, style, iframe, canvas, form, input, textarea').forEach(child => {
     if (child.matches('iframe, canvas')) {
       const fallback = document.createElement('p');
@@ -29,10 +70,11 @@ function messageContent(node) {
   return clone.innerHTML;
 }
 
-function snapshot() {
-  return getMessages().map(node => ({
-    id: node.dataset.messageId,
-    role: node.dataset.messageAuthorRole,
+function snapshot(nodes = getMessages()) {
+  return nodes.map((node, index) => ({
+    id: location.hostname === 'chatgpt.com' ? adapter.id(node)
+      : `${adapter.id(node) || index}:${adapter.role(node)}`,
+    role: adapter.role(node),
     html: messageContent(node),
   }));
 }
@@ -54,7 +96,7 @@ function replaceText(editor, text) {
 }
 
 function normalized(text) {
-  return text.replace(/\s+/g, ' ').trim();
+  return (text || '').replace(/\s+/g, ' ').trim();
 }
 
 function readyButton(button) {
@@ -63,22 +105,23 @@ function readyButton(button) {
 
 async function run(thread, command) {
   const verifyThread = () => {
-    if (currentThread() !== thread) throw new Error('The ChatGPT tab navigated to a different thread.');
+    if (currentThread() !== thread) throw new Error('The browser tab navigated to a different thread.');
   };
   verifyThread();
   const before = getMessages();
-  if (!before.length && !document.querySelector('#prompt-textarea')) {
-    throw new Error('ChatGPT is still loading or requires login.');
+  if (!before.length && !document.querySelector(adapter.composer)) {
+    throw new Error('The webpage is still loading or requires login.');
   }
-  if (command.kind === 'read') return snapshot();
-  if (document.querySelector(STOP_SELECTOR)) throw new Error('ChatGPT is still generating a reply.');
-  const last = before[before.length - 1];
-  if ((last?.dataset.messageId ?? '') !== command.tail) {
+  const original = snapshot(before);
+  if (command.kind === 'read') return original;
+  if (adapter.stop()) throw new Error('The webpage is still generating a reply.');
+  if ((original.at(-1)?.id ?? '') !== command.tail) {
     throw new Error('The webpage changed. Refresh the transcript and review your draft.');
   }
-  const oldIds = new Set(before.map(node => node.dataset.messageId));
+  const oldIds = new Set(original.map(message => message.id));
   let submit;
   if (command.kind === 'edit') {
+    if (location.hostname !== 'chatgpt.com') throw new Error('Edit this message in the browser.');
     const user = [...before].reverse().find(node => node.dataset.messageAuthorRole === 'user');
     if (user?.dataset.messageId !== command.target) throw new Error('The latest question changed. Refresh the transcript.');
     const turn = user.closest('[data-testid^="conversation-turn-"], article');
@@ -93,18 +136,22 @@ async function run(thread, command) {
     submit = turn.querySelector('button[data-testid="send-button"], button[type="submit"]')
       ?? [...turn.querySelectorAll('button')].find(button => /^(send|发送)$/i.test(button.textContent.trim()));
   } else {
-    const editor = document.querySelector('#prompt-textarea');
-    if (!editor || normalized(editor.innerText)) throw new Error('Clear the current draft in Edge before sending from Claudian.');
-    const form = editor.closest('form');
+    const editor = [...document.querySelectorAll(adapter.composer)].find(node => node.getClientRects().length);
+    if (!editor || normalized(editor.value ?? editor.innerText)) throw new Error('Clear the current draft in Edge before sending from Claudian.');
+    const form = editor.closest('form, input-container') ?? editor.parentElement?.parentElement;
     if (form?.querySelector('button[aria-label*="Remove file" i], button[aria-label*="移除文件"], [data-testid*="attachment" i]')) {
       throw new Error('Remove the pending attachment in Edge before sending a text-only message from Claudian.');
     }
-    if (!replaceText(editor, command.text)) throw new Error('ChatGPT did not accept the draft text.');
-    await wait(100);
-    submit = document.querySelector(SEND_SELECTOR);
+    if (!replaceText(editor, command.text)) throw new Error('The webpage did not accept the draft text.');
+    for (let i = 0; i < 20; i++) {
+      verifyThread();
+      submit = adapter.send(editor);
+      if (readyButton(submit)) break;
+      await wait(100);
+    }
   }
   verifyThread();
-  if (!readyButton(submit)) throw new Error('ChatGPT did not enable Send. Check the draft in Edge.');
+  if (!readyButton(submit)) throw new Error('The webpage did not enable Send. Check the draft in Edge.');
   submit.click();
 
   let previous = '';
@@ -113,28 +160,27 @@ async function run(thread, command) {
     await wait(1_000);
     verifyThread();
     const messages = getMessages();
-    const assistant = messages[messages.length - 1];
-    const user = [...messages].reverse().find(node => node.dataset.messageAuthorRole === 'user');
-    const prompt = user?.querySelector('.whitespace-pre-wrap') ?? user;
+    const user = [...messages].reverse().find(node => adapter.role(node) === 'user');
+    const prompt = user?.querySelector('.whitespace-pre-wrap, .query-text, .query-text-line') ?? user;
     const submitted = prompt && normalized(prompt.innerText) === normalized(command.text);
-    const answer = assistant?.dataset.messageAuthorRole === 'assistant'
-      && !oldIds.has(assistant.dataset.messageId) && messageContent(assistant);
-    if (!submitted || !answer || document.querySelector(STOP_SELECTOR)) {
+    const last = snapshot(messages).at(-1);
+    const answer = last?.role === 'assistant' && !oldIds.has(last.id) && last.html;
+    if (!submitted || !answer || adapter.stop()) {
       stableReads = 0;
       continue;
     }
     stableReads = previous === answer ? stableReads + 1 : 0;
     previous = answer;
-    if (stableReads >= 2) return snapshot();
+    if (stableReads >= (location.hostname === 'chat.deepseek.com' ? 4 : 2)) return snapshot(messages);
   }
-  throw new Error('ChatGPT did not confirm the new reply. Check the thread in Edge before retrying.');
+  throw new Error('The webpage did not confirm the new reply. Check the thread in Edge before retrying.');
 }
 
 async function poll() {
   const thread = currentThread();
   try {
     if (!thread) return;
-    const job = await chrome.runtime.sendMessage({ route: 'claim', thread });
+    const job = await chrome.runtime.sendMessage({ route: 'claim', thread, title: document.title });
     if (!job) return;
     const keepalive = setInterval(() => {
       chrome.runtime.sendMessage({ route: 'keepalive', thread }).catch(() => {});

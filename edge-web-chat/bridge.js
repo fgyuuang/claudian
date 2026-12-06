@@ -15,8 +15,8 @@ let zoteroOwnsBrowser = () => false;
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!message || !['claim', 'result', 'keepalive'].includes(message.route)) return false;
   if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab
-    || !/^https:\/\/chatgpt\.com\/c\/[a-z0-9-]+$/i.test(message?.thread ?? '')
-    || !sender.url?.startsWith('https://chatgpt.com/')) return false;
+    || !/^https:\/\/(?:chatgpt\.com\/c|chat\.deepseek\.com\/a\/chat\/s|gemini\.google\.com\/app)\/[\w-]+$/.test(message.thread ?? '')
+    || sender.url?.split(/[?#]/, 1)[0].replace(/\/$/, '') !== message.thread) return false;
 
   (async () => {
     const tab = sender.tab.id;
@@ -34,7 +34,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         method: 'POST',
         headers: { Authorization: `Bearer ${bridge.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          thread: message.thread, id: message.id, messages: message.messages, error: message.error,
+          thread: message.thread, title: message.title, id: message.id, messages: message.messages, error: message.error,
         }),
       });
       if (response.status !== 200) return null;

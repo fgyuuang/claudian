@@ -7,7 +7,7 @@
   "action": { "default_popup": "pair.html" },
   "background": { "service_worker": "bridge.js" },
   "content_scripts": [{
-    "matches": ["https://chatgpt.com/*"],
+    "matches": ["https://chatgpt.com/*", "https://chat.deepseek.com/*", "https://gemini.google.com/*"],
     "js": ["chatgpt.js"],
     "run_at": "document_idle"
   }]

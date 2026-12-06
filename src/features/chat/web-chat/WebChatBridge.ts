@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { clearTimeout, setTimeout } from 'node:timers';
 
+import { parseChatThread } from './webProviders';
+
 const HOST = '127.0.0.1';
 const MAX_BODY = 4 * 1024 * 1024;
 
@@ -23,17 +25,6 @@ interface Pending {
   command: WebCommand;
   claimed: boolean;
   finish(error?: Error, value?: WebMessage[]): void;
-}
-
-export function parseChatThread(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.origin === 'https://chatgpt.com' && !url.username && !url.password
-      && /^\/c\/[a-z0-9-]+\/?$/i.test(url.pathname)
-      ? `${url.origin}${url.pathname.replace(/\/$/, '')}` : null;
-  } catch {
-    return null;
-  }
 }
 
 function decodeMessages(value: unknown): WebMessage[] | null {
@@ -65,14 +56,31 @@ export class WebChatBridge {
   #pending: Pending | null = null;
   #opening: Promise<void> | null = null;
   #closed = false;
-  readonly #tabs = new Map<string, number>();
+  readonly #tabs = new Map<string, { time: number; title: string }>();
+  readonly #listeners = new Set<() => void>();
 
-  availableThreads(): string[] {
+  conversations(): { url: string; title: string }[] {
     const now = Date.now();
     for (const [thread, seen] of this.#tabs) {
-      if (now - seen > 8000) this.#tabs.delete(thread);
+      if (now - seen.time > 25_000) this.#tabs.delete(thread);
     }
-    return [...this.#tabs.keys()];
+    return [...this.#tabs].map(([url, entry]) => ({ url, title: entry.title }));
+  }
+
+  availableThreads(): string[] {
+    return this.conversations().map(entry => entry.url);
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    const timer = setTimeout(function refresh() {
+      listener();
+      timer.refresh();
+    }, 2_000);
+    return () => {
+      this.#listeners.delete(listener);
+      clearTimeout(timer);
+    };
   }
 
   async pairingCode(): Promise<string> {
@@ -90,7 +98,7 @@ export class WebChatBridge {
 
   async request(thread: string, command: WebCommand): Promise<WebMessage[]> {
     await this.pairingCode();
-    if (this.#closed || !parseChatThread(thread) || this.#pending) throw new Error('Web Chat is unavailable or busy.');
+    if (this.#closed || parseChatThread(thread) !== thread || this.#pending) throw new Error('Web Chat is unavailable or busy.');
     return new Promise((resolve, reject) => {
       const finish = (error?: Error, value?: WebMessage[]) => {
         clearTimeout(timer);
@@ -101,7 +109,7 @@ export class WebChatBridge {
       const timer = setTimeout(() => {
         const claimed = this.#pending?.claimed;
         finish(new Error(claimed
-          ? 'The browser did not confirm the result. Check ChatGPT before retrying.'
+          ? 'The browser did not confirm the result. Check the original conversation before retrying.'
           : 'No paired Edge tab claimed this thread. Open it in Edge and check the connection.'));
       }, command.kind === 'read' ? 10_000 : 185_000);
       this.#pending = { id: randomBytes(12).toString('hex'), thread, command, claimed: false, finish };
@@ -139,7 +147,10 @@ export class WebChatBridge {
     }
     const body = record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     if (req.url === '/claim' && typeof body?.thread === 'string' && parseChatThread(body.thread) === body.thread) {
-      this.#tabs.set(body.thread, Date.now());
+      const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : '';
+      const previous = this.#tabs.get(body.thread);
+      this.#tabs.set(body.thread, { time: Date.now(), title });
+      if (!previous || previous.title !== title) for (const notify of this.#listeners) notify();
     }
     const pending = this.#pending;
     if (!body || !pending || pending.thread !== body.thread) {

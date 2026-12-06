@@ -11,7 +11,7 @@ form.addEventListener('submit', async (event) => {
   }
   await chrome.storage.session.set({ bridge: { port: Number(match[1]), token: match[2] } });
   code.value = '';
-  output.value = 'Saved. Open a ChatGPT conversation, then check the connection in Claudian.';
+  output.value = 'Saved. Open a ChatGPT, DeepSeek, or Gemini conversation, then check the connection in Claudian.';
 });
 
 document.querySelector('#disconnect').addEventListener('click', async () => {

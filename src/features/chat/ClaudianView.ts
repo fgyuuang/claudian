@@ -1,5 +1,5 @@
 import type { TFile, ViewStateResult, WorkspaceLeaf } from 'obsidian';
-import { ItemView, Menu, Notice, Scope, setIcon } from 'obsidian';
+import { ItemView, Notice, Scope, setIcon } from 'obsidian';
 
 import { StartupProfiler } from '@/core/performance/StartupProfiler';
 import { getHiddenCommandSet } from '@/core/providers/commands/hiddenCommands';
@@ -29,6 +29,7 @@ import { ChatPresentationPlacement } from '@/features/chat/view/ChatPresentation
 import { DualPaneLayout, type DualPaneLayoutElements } from '@/features/chat/view/DualPaneLayout';
 import type { WebChatBridge } from '@/features/chat/web-chat/WebChatBridge';
 import { WebChatView } from '@/features/chat/web-chat/WebChatView';
+import { getWebProvider, WEB_PROVIDERS } from '@/features/chat/web-chat/webProviders';
 import type { ZenModeSlots, ZenModeSource, ZenPresentationPort } from '@/features/chat/zen/types';
 import { VaultMentionDataProvider } from '@/shared/mention/VaultMentionDataProvider';
 
@@ -49,7 +50,7 @@ export class ClaudianView extends ItemView implements ZenModeSource {
   private viewContainerEl: HTMLElement | null = null;
   private webChat: WebChatView | null = null;
   private setWebChatMode: ((web: boolean) => void) | null = null;
-  private openChatModeMenu: ((anchor: HTMLElement) => void) | null = null;
+  private stopWebHistory: (() => void) | null = null;
   private webChatThread = '';
   private readonly mentionDataProvider: VaultMentionDataProvider;
   private releaseMentionCacheEvents: (() => void) | null = null;
@@ -84,18 +85,22 @@ export class ClaudianView extends ItemView implements ZenModeSource {
       navigation: {
         getConversationStatus: id => this.sessionNavigation.getConversationStatus(id),
         openConversation: async (id, options) => {
+          this.setWebChatMode?.(false);
           await this.tabManager?.openConversation(id, options);
         },
         openSessionConversation: async (id) => {
+          this.setWebChatMode?.(false);
           await this.tabManager?.viewerSlot.show(id);
         },
         startLinkedContentConversation: async (contentPath) => {
           if (!this.tabManager) throw new Error('Chat tabs are unavailable');
+          this.setWebChatMode?.(false);
           await this.tabManager.viewerSlot.startDraft({ linkedContentPath: contentPath });
         },
         startProjectConversation: async (projectId) => {
           const tabManager = this.tabManager;
           if (!tabManager) throw new Error('Chat tabs are unavailable');
+          this.setWebChatMode?.(false);
           if (this.layout.isWide) {
             await tabManager.viewerSlot.startDraft({ projectId });
             return;
@@ -265,8 +270,7 @@ export class ClaudianView extends ItemView implements ZenModeSource {
     this.viewContainerEl.empty();
     this.viewContainerEl.addClass('claudian-container');
 
-    const layoutHost = this.webChatOptions ? this.mountChatModes(this.viewContainerEl) : this.viewContainerEl;
-    const layoutElements = this.buildViewLayout(layoutHost);
+    const layoutElements = this.buildViewLayout(this.viewContainerEl);
     if (!this.tabContentEl) return;
     // Measure before restoration so restored tabs and the nav row see the final layout.
     this.layout.initialize(layoutElements);
@@ -374,7 +378,8 @@ export class ClaudianView extends ItemView implements ZenModeSource {
     this.webChat?.dispose();
     this.webChat = null;
     this.setWebChatMode = null;
-    this.openChatModeMenu = null;
+    this.stopWebHistory?.();
+    this.stopWebHistory = null;
     const lifecycleRevision = this.tabWorkspace.beginClose();
     // Zen presentation returns synchronously before asynchronous shutdown proceeds.
     this.stopZenModeSource();
@@ -429,50 +434,94 @@ export class ClaudianView extends ItemView implements ZenModeSource {
     const chatPanelEl = containerEl.createDiv({ cls: 'claudian-chat-panel' });
     this.tabContentEl = chatPanelEl.createDiv({ cls: 'claudian-tab-content-container' });
     this.presentation.mount(chatPanelEl);
-    if (this.openChatModeMenu) {
-      this.presentation.mountModeControl(button => this.openChatModeMenu?.(button));
-    }
+    if (this.webChatOptions) this.mountChatModes(chatPanelEl);
 
     const resizerEl = containerEl.createDiv({ cls: 'claudian-session-resizer' });
     const sidebarEl = containerEl.createDiv({ cls: 'claudian-session-sidebar' });
     this.sessions.mountSidebar(sidebarEl);
+    if (this.webChatOptions) this.mountWebHistory(sidebarEl);
     return { containerEl, resizerEl, sidebarEl };
   }
 
-  private mountChatModes(root: HTMLElement): HTMLElement {
+  private mountChatModes(panel: HTMLElement): void {
     const options = this.webChatOptions!;
     const chinese = this.plugin.settings.locale.startsWith('zh');
-    const body = root.createDiv({ cls: 'claudian-chat-mode-body' });
-    const nativeHost = body.createDiv({ cls: 'claudian-container' });
-    const webHost = body.createDiv({ cls: 'claudian-chat-mode-web' });
+    const nativeChildren = Array.from(panel.children).filter(child => child.instanceOf(HTMLElement));
+    const webHost = panel.createDiv({ cls: 'claudian-chat-mode-web' });
     this.setWebChatMode = (showWeb) => {
-      nativeHost.inert = showWeb;
+      for (const child of nativeChildren) {
+        child.inert = showWeb;
+        child.toggleClass('claudian-web-chat-replaced', showWeb);
+      }
       webHost.hidden = !showWeb;
       if (showWeb && !this.webChat) {
         this.webChat = new WebChatView(this.app, this, options.bridge, () => options.openSettings(), chinese,
-          anchor => this.openChatModeMenu?.(anchor));
+          () => {
+            this.setWebChatMode?.(false);
+            const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('.claudian-model-selector button.claudian-model-btn'));
+            const modelButton = buttons.find(button => button.getClientRects().length && !button.closest('[inert]'));
+            if (modelButton) {
+              modelButton.focus();
+              modelButton.click();
+            } else {
+              this.focusActiveInput();
+            }
+          });
         this.webChat.restoreThread({ thread: this.webChatThread });
         void this.webChat.mount(webHost).catch(error => {
           new Notice(error instanceof Error ? error.message : String(error));
         });
       }
     };
-    this.openChatModeMenu = (anchor) => {
-      const menu = new Menu();
-      const isWeb = !webHost.hidden;
-      menu.addItem(item => item.setTitle('Claudian').setIcon('bot').setChecked(!isWeb)
-        .onClick(() => this.setWebChatMode?.(false)));
-      menu.addItem(item => item.setTitle('Web chat').setIcon('globe').setChecked(isWeb)
-        .onClick(() => this.setWebChatMode?.(true)));
-      const rect = anchor.getBoundingClientRect();
-      menu.showAtPosition({ x: rect.left, y: rect.top });
-    };
     this.setWebChatMode(false);
-    return nativeHost;
   }
 
   showWebChat(): void {
     this.setWebChatMode?.(true);
+  }
+
+  showWebModel(model: string): void {
+    const provider = getWebProvider(model.slice(4));
+    if (!provider) return;
+    this.showWebChat();
+    this.webChat?.selectProvider(provider);
+  }
+
+  private mountWebHistory(sidebar: HTMLElement): void {
+    const bridge = this.webChatOptions!.bridge;
+    const chinese = this.plugin.settings.locale.startsWith('zh');
+    const section = sidebar.createDiv({ cls: 'claudian-web-history' });
+    section.createDiv({ cls: 'claudian-web-history-heading', text: chinese ? '网页对话' : 'Web conversations' });
+    const list = section.createDiv({ cls: 'claudian-web-history-list' });
+    let signature = '';
+    const render = () => {
+      const entries = bridge.conversations();
+      const current = this.webChat?.isVisible ? this.webChat.thread : null;
+      const next = JSON.stringify([entries, current]);
+      if (next === signature) return;
+      signature = next;
+      list.empty();
+      for (const provider of WEB_PROVIDERS) {
+        for (const { url, title } of entries.filter(item => new URL(item.url).hostname === provider.id)) {
+          const text = `${provider.name} · ${title || url.slice(-8)}`;
+          const row = list.createEl('button', {
+            text,
+            title: text,
+            attr: { type: 'button', 'aria-pressed': String(current === url) },
+          });
+          row.addEventListener('click', () => {
+            this.showWebChat();
+            this.webChat?.openThread(url);
+          });
+        }
+      }
+      if (!entries.length) list.createDiv({
+        cls: 'claudian-web-history-empty',
+        text: chinese ? '暂无已连接的网页对话' : 'No connected web conversations',
+      });
+    };
+    render();
+    this.stopWebHistory = bridge.subscribe(render);
   }
 
   /**
@@ -557,6 +606,7 @@ export class ClaudianView extends ItemView implements ZenModeSource {
 
   /** New from the view (sidebar New, compact New tab) stays in the shown session's project. */
   async startNewConversation(): Promise<void> {
+    this.setWebChatMode?.(false);
     if (this.layout.isWide) {
       await this.tabManager?.viewerSlot.startDraft(this.inheritedDraftSeed());
       return;

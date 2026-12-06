@@ -1,4 +1,4 @@
-import type { ProviderCapabilities, ProviderChatUIConfig } from '@/core/providers/types';
+import type { ProviderCapabilities, ProviderChatUIConfig, ProviderUIOption } from '@/core/providers/types';
 
 /** The model and reasoning a model picker displays; its owner decides where changes apply. */
 export interface ModelPickerSettings extends Record<string, unknown> {
@@ -13,4 +13,6 @@ export interface ModelPickerCallbacks {
   getEnvironmentVariables?: () => string;
   getUIConfig: () => ProviderChatUIConfig;
   getCapabilities: () => ProviderCapabilities;
+  getAdditionalModels?: () => readonly ProviderUIOption[];
+  onAdditionalModelChange?: (model: string) => void;
 }

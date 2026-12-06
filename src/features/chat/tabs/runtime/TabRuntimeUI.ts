@@ -29,6 +29,7 @@ import { ProjectChip } from '@/features/chat/projects/ProjectChip';
 import { getSessionProviderId } from '@/features/chat/sessions/sessionProvider';
 import { getSessionCapabilities, getSessionChatUIConfig, getSessionSelectedModel, getSessionSettingsSnapshot, type SessionSettingsSnapshot, updateSessionProviderSettings, updateSessionReasoning } from '@/features/chat/sessions/sessionSettings';
 import type { SideChatController } from '@/features/chat/side-chat/SideChatController';
+import type { TabManagerViewHost } from '@/features/chat/tabs/ChatTab';
 import type {
   PublishedTabRuntimeRef,
   TabRuntimeConstructionContext,
@@ -41,6 +42,7 @@ import type {
   ProviderCatalogInfo,
   TabUIComponents,
 } from '@/features/chat/tabs/types';
+import { WEB_MODELS } from '@/features/chat/web-chat/webProviders';
 import { getProviderPickerModelOptions } from '@/shared/toolbar/providerPickerModelOptions';
 
 function buildContextManagers(
@@ -180,6 +182,14 @@ function buildInputToolbar(
   };
 
   const toolbarComponents = createInputToolbar(inputToolbar, {
+    getAdditionalModels: () => {
+      const view = options.component as Partial<TabManagerViewHost>;
+      return view.showWebModel && !getSelectedSideChat() ? WEB_MODELS : [];
+    },
+    onAdditionalModelChange: (model) => {
+      if (getSelectedSideChat()) return;
+      (options.component as Partial<TabManagerViewHost>).showWebModel?.(model);
+    },
     getUIConfig: () => {
       if (core.conversationId === null) {
         return blankTabUIConfigProxy();

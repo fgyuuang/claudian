@@ -20,6 +20,7 @@ export interface TabManagerViewHost extends Component {
 
   /** Gets view-owned elements that should preserve active tab selection context. */
   getSharedSelectionFocusScopeEls?(): HTMLElement[];
+  showWebModel?(model: string): void;
 }
 
 /**

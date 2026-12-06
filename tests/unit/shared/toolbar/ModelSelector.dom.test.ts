@@ -7,6 +7,7 @@ import { TEST_CODEX_CATALOG } from '@test/helpers/codexModels';
 import { fireEvent, waitFor, within } from '@testing-library/dom';
 
 import type { ToolbarCallbacks } from '@/features/chat/composer/toolbar/types';
+import { WEB_MODELS } from '@/features/chat/web-chat/webProviders';
 import { claudeChatUIConfig } from '@/providers/claude/ui/ClaudeChatUIConfig';
 import { updateCodexProviderSettings } from '@/providers/codex/settings';
 import { codexChatUIConfig } from '@/providers/codex/ui/CodexChatUIConfig';
@@ -24,6 +25,30 @@ HTMLElement.prototype.toggleClass = function (classes, value) {
 
 afterEach(() => {
   document.body.replaceChildren();
+});
+
+it('routes web models separately from the current Claudian session', () => {
+  const host = document.body.createDiv();
+  const onModelChange = vi.fn();
+  const onAdditionalModelChange = vi.fn();
+  new ModelSelector(host, {
+    getSettings: () => ({ model: 'sonnet' }),
+    getUIConfig: () => ({ getModelOptions: () => [{ value: 'sonnet', label: 'Sonnet' }] }),
+    getAdditionalModels: () => WEB_MODELS,
+    onModelChange,
+    onAdditionalModelChange,
+  } as unknown as ToolbarCallbacks);
+
+  const ui = within(host);
+  fireEvent.click(ui.getByRole('button', { name: 'Model: Sonnet' }));
+  fireEvent.click(ui.getByRole('tab', { name: 'Web chat' }));
+  expect(ui.getAllByRole('option').map(option => option.textContent?.split('web/')[0])).toEqual([
+    'ChatGPT', 'DeepSeek', 'Gemini',
+  ]);
+  fireEvent.click(ui.getByRole('option', { name: 'Gemini' }));
+  expect(onAdditionalModelChange).toHaveBeenCalledWith('web/gemini.google.com');
+  expect(onModelChange).not.toHaveBeenCalled();
+  expect(ui.getByRole('button', { name: 'Model: Sonnet' }).getAttribute('aria-expanded')).toBe('false');
 });
 
 it.each([

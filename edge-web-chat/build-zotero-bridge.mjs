@@ -51,7 +51,8 @@ if (popup === originalPopup) throw new Error('Missing Zotero popup body.');
 manifest.version_name = '0.0.19 + Claudian';
 manifest.description = 'Connect Zotero and Obsidian Claudian to browser chats';
 manifest.content_scripts.push({
-  matches: ['https://chatgpt.com/*'], js: ['claudian-chatgpt.js'], run_at: 'document_idle',
+  matches: ['https://chatgpt.com/*', 'https://chat.deepseek.com/*', 'https://gemini.google.com/*'],
+  js: ['claudian-chatgpt.js'], run_at: 'document_idle',
 });
 
 // An exclusive directory ensures the original unpacked extension stays available for rollback.

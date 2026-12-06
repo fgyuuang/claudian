@@ -1,3 +1,5 @@
+import { setIcon } from 'obsidian';
+
 import type { ProviderUIOption } from '@/core/providers/types';
 import { createProviderIconSvg } from '@/shared/icons';
 import { nextToolbarId, runToolbarAction, ToolbarMenu, type ToolbarMenuGroup } from '@/shared/toolbar/ToolbarMenu';
@@ -101,10 +103,18 @@ export class ModelSelector {
   #getAvailableModels() {
     const settings = this.callbacks.getSettings();
     const uiConfig = this.callbacks.getUIConfig();
-    return uiConfig.getModelOptions({
+    const native = uiConfig.getModelOptions({
       ...settings,
       environmentVariables: this.callbacks.getEnvironmentVariables?.(),
     });
+    const additional = this.callbacks.getAdditionalModels?.() ?? [];
+    if (!additional.length) return native;
+    return [
+      ...native.map(model => model.providerId ? model : {
+        ...model, providerId: 'current-session', providerLabel: 'Claudian',
+      }),
+      ...additional,
+    ];
   }
 
   /** The name carries every value the chip shows, including ones narrow layouts hide. */
@@ -209,6 +219,11 @@ export class ModelSelector {
         title: model.description,
         showCheck: true,
         onSelect: () => {
+          if (this.callbacks.getAdditionalModels?.().some(option => option.value === model.value)) {
+            this.menu.close(false);
+            this.callbacks.onAdditionalModelChange?.(model.value);
+            return;
+          }
           runToolbarAction(async () => {
             await this.callbacks.onModelChange(model.value);
             this.updateDisplay();
@@ -262,6 +277,10 @@ export class ModelSelector {
       tabEl.setAttribute('aria-controls', this.listId);
       tabEl.dataset.provider = providerId;
       const iconEl = tabEl.createSpan({ cls: 'claudian-model-provider-tile' });
+      if (providerId === 'web-chat') {
+        setIcon(iconEl, 'globe');
+        continue;
+      }
       const icon = model.providerIcon ?? this.callbacks.getUIConfig().getProviderIcon?.();
       if (icon) {
         createProviderIconSvg(icon, {
@@ -270,7 +289,7 @@ export class ModelSelector {
           parent: iconEl,
           width: 13,
         });
-      }
+      } else setIcon(iconEl, 'bot');
     }
   }
 }

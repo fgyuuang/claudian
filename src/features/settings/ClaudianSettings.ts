@@ -14,6 +14,7 @@ import type {
 } from '@/core/types/settings';
 import { SkillsSettingsTab } from '@/features/agent-skills/SkillsSettingsTab';
 import type { WebChatBridge } from '@/features/chat/web-chat/WebChatBridge';
+import { WEB_PROVIDERS } from '@/features/chat/web-chat/webProviders';
 import type { FeatureHost } from '@/features/FeatureHost';
 import { buildNavMappingText, parseNavMappings } from '@/features/settings/keyboardNavigation';
 import { getAvailableLocales, getLocaleDisplayName, setLocale, t } from '@/i18n/i18n';
@@ -272,14 +273,16 @@ export class ClaudianSettingTab extends PluginSettingTab {
     if (!options) return;
     const chinese = this.host.settings.locale.startsWith('zh');
     const label = (en: string, zh: string) => chinese ? zh : en;
-    new AccessibleSetting(container)
-      .setName(label('ChatGPT', 'ChatGPT'))
-      .setDesc(label('Browser provider · web/chatgpt.com', '网页供应商 · web/chatgpt.com'))
-      .addButton(button => button.setButtonText(label('Open in browser', '打开网页'))
-        .onClick(() => { window.open('https://chatgpt.com/'); }));
+    for (const provider of WEB_PROVIDERS) {
+      new AccessibleSetting(container)
+        .setName(provider.name)
+        .setDesc(`web/${provider.id}`)
+        .addButton(button => button.setButtonText(label('Open in browser', '打开网页'))
+          .onClick(() => { window.open(provider.home); }));
+    }
     new AccessibleSetting(container)
       .setName(label('Browser extension', '浏览器扩展'))
-      .setDesc(label('Use the combined Sync for Zotero extension or the standalone Claudian extension. After reloading the extension, refresh open ChatGPT tabs.', '支持 Sync for Zotero 兼容版和 Claudian 独立扩展。重新加载扩展后，请刷新已打开的 ChatGPT 标签页。'));
+      .setDesc(label('Use the combined Sync for Zotero extension or the standalone Claudian extension. After reloading the extension, refresh open conversation tabs.', '支持 Sync for Zotero 兼容版和 Claudian 独立扩展。重新加载扩展后，请刷新已打开的对话标签页。'));
     new AccessibleSetting(container)
       .setName(label('Pair with Edge', '与 Edge 配对'))
       .setDesc(label('Paste the pairing code into the Claudian extension popup.', '将配对码粘贴到 Edge 工具栏的 Claudian 扩展弹窗。'))
@@ -295,7 +298,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
     const refresh = () => {
       const tabs = options.bridge.availableThreads().length;
       status.setDesc(tabs ? label(`${tabs} conversation tabs connected`, `已连接 ${tabs} 个对话标签页`)
-        : label('No conversation tab connected. Open an existing ChatGPT conversation in the paired browser.', '尚未连接对话标签页。请在已配对的浏览器里打开一条 ChatGPT 对话。'));
+        : label('No conversation tab connected. Open an existing conversation in the paired browser.', '尚未连接对话标签页。请在已配对的浏览器里打开一条网页对话。'));
     };
     refresh();
     status.addButton(button => button.setButtonText(label('Check connection', '检查连接')).onClick(refresh));
