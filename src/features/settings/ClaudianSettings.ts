@@ -13,6 +13,7 @@ import type {
   SessionAutoArchiveAfter,
 } from '@/core/types/settings';
 import { SkillsSettingsTab } from '@/features/agent-skills/SkillsSettingsTab';
+import type { WebChatBridge } from '@/features/chat/web-chat/WebChatBridge';
 import type { FeatureHost } from '@/features/FeatureHost';
 import { buildNavMappingText, parseNavMappings } from '@/features/settings/keyboardNavigation';
 import { getAvailableLocales, getLocaleDisplayName, setLocale, t } from '@/i18n/i18n';
@@ -29,6 +30,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
   private readonly host: FeatureHost;
   private activeTab: SettingsTabId = 'general';
   private activeProviderTab: ProviderId | null = null;
+  private showWebChatProvider: (() => void) | null = null;
   private refreshTitleModelOptions: (() => void) | null = null;
   private syncProviderEnablement: ((providerId: ProviderId) => void) | null = null;
   private renderGeneration = 0;
@@ -37,7 +39,10 @@ export class ClaudianSettingTab extends PluginSettingTab {
   private readonly textEdits: DebouncedSettingsWriter<ClaudianSettings>;
   private readonly customAliasDrafts = new Map<string, string>();
 
-  constructor(app: App, plugin: Plugin, host: FeatureHost) {
+  constructor(app: App, plugin: Plugin, host: FeatureHost, private readonly webChat?: {
+    bridge: WebChatBridge;
+    openChat(): Promise<void>;
+  }) {
     super(app, plugin);
     this.host = host;
     this.textEdits = new DebouncedSettingsWriter(async (mutation) => {
@@ -62,6 +67,12 @@ export class ClaudianSettingTab extends PluginSettingTab {
     }];
   }
 
+  selectWebChatProvider(): void {
+    this.activeTab = 'providers';
+    this.activeProviderTab = 'web-chat';
+    this.showWebChatProvider?.();
+  }
+
   private renderSettings(containerEl: HTMLElement): () => void {
     void this.textEdits.flush();
     this.disposeProviderSettingsRenders();
@@ -78,9 +89,10 @@ export class ClaudianSettingTab extends PluginSettingTab {
 
     setLocale(this.host.settings.locale as Locale);
 
-    const providerTabs = ProviderRegistry.getRegisteredProviderIds();
+    const runtimeTabs = ProviderRegistry.getRegisteredProviderIds();
+    const providerTabs = this.webChat ? [...runtimeTabs, 'web-chat'] : runtimeTabs;
     const tabIds: SettingsTabId[] = ['general', 'providers', 'skills'];
-    const preferredProvider = providerTabs.includes(this.host.settings.settingsProvider)
+    const preferredProvider = runtimeTabs.includes(this.host.settings.settingsProvider)
       ? this.host.settings.settingsProvider
       : providerTabs[0] ?? null;
     if (!this.activeProviderTab || !providerTabs.includes(this.activeProviderTab)) {
@@ -118,6 +130,10 @@ export class ClaudianSettingTab extends PluginSettingTab {
       if (!providerContent) return;
       renderedProviderIds.add(providerId);
       providerContent.empty();
+      if (providerId === 'web-chat') {
+        this.renderWebChatSettings(providerContent);
+        return;
+      }
       providerContent.createDiv({
         cls: 'claudian-settings-provider-loading',
         text: `Loading ${ProviderRegistry.getProviderDisplayName(providerId)} settings...`,
@@ -211,7 +227,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
       providerContents.set(providerId, content);
       const button = providerTabBar.createEl('button', {
         cls: `claudian-settings-provider-tab${providerId === this.activeProviderTab ? ' claudian-settings-provider-tab--active' : ''}`,
-        text: ProviderRegistry.getProviderDisplayName(providerId),
+        text: providerId === 'web-chat' ? 'Web Chat' : ProviderRegistry.getProviderDisplayName(providerId),
       });
       button.addEventListener('click', () => {
         this.activeProviderTab = providerId;
@@ -229,6 +245,10 @@ export class ClaudianSettingTab extends PluginSettingTab {
       });
       providerButtons.set(providerId, button);
     }
+    this.showWebChatProvider = () => {
+      tabButtons.get('providers')?.click();
+      providerButtons.get('web-chat')?.click();
+    };
 
     if (this.activeTab === 'providers' && this.activeProviderTab) {
       void renderProviderTab(this.activeProviderTab);
@@ -243,7 +263,45 @@ export class ClaudianSettingTab extends PluginSettingTab {
       this.disposeSkillsTab();
       this.refreshTitleModelOptions = null;
       this.syncProviderEnablement = null;
+      this.showWebChatProvider = null;
     };
+  }
+
+  private renderWebChatSettings(container: HTMLElement): void {
+    const options = this.webChat;
+    if (!options) return;
+    const chinese = this.host.settings.locale.startsWith('zh');
+    const label = (en: string, zh: string) => chinese ? zh : en;
+    new AccessibleSetting(container)
+      .setName(label('ChatGPT', 'ChatGPT'))
+      .setDesc(label('Browser provider · web/chatgpt.com', '网页供应商 · web/chatgpt.com'))
+      .addButton(button => button.setButtonText(label('Open in browser', '打开网页'))
+        .onClick(() => { window.open('https://chatgpt.com/'); }));
+    new AccessibleSetting(container)
+      .setName(label('Browser extension', '浏览器扩展'))
+      .setDesc(label('Use the combined Sync for Zotero extension or the standalone Claudian extension. After reloading the extension, refresh open ChatGPT tabs.', '支持 Sync for Zotero 兼容版和 Claudian 独立扩展。重新加载扩展后，请刷新已打开的 ChatGPT 标签页。'));
+    new AccessibleSetting(container)
+      .setName(label('Pair with Edge', '与 Edge 配对'))
+      .setDesc(label('Paste the pairing code into the Claudian extension popup.', '将配对码粘贴到 Edge 工具栏的 Claudian 扩展弹窗。'))
+      .addButton(button => button.setButtonText(label('Copy pairing code', '复制配对码'))
+        .onClick(async () => {
+          try {
+            await navigator.clipboard.writeText(await options.bridge.pairingCode());
+            new Notice(label('Pairing code copied.', '已复制配对码。'));
+          } catch (error) { new Notice(String(error)); }
+        }));
+    const status = new AccessibleSetting(container)
+      .setName(label('Connection status', '连接状态'));
+    const refresh = () => {
+      const tabs = options.bridge.availableThreads().length;
+      status.setDesc(tabs ? label(`${tabs} conversation tabs connected`, `已连接 ${tabs} 个对话标签页`)
+        : label('No conversation tab connected. Open an existing ChatGPT conversation in the paired browser.', '尚未连接对话标签页。请在已配对的浏览器里打开一条 ChatGPT 对话。'));
+    };
+    refresh();
+    status.addButton(button => button.setButtonText(label('Check connection', '检查连接')).onClick(refresh));
+    new AccessibleSetting(container)
+      .addButton(button => button.setButtonText(label('Open Web Chat', '打开右侧 Web Chat'))
+        .onClick(() => { void options.openChat().catch(error => new Notice(String(error))); }));
   }
 
   private renderGeneralTab(container: HTMLElement): void {

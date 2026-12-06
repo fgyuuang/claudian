@@ -2,6 +2,10 @@ import { Menu, setIcon } from 'obsidian';
 
 const FORMATTING = 'Write in Simplified Chinese unless requested otherwise. Use Obsidian Markdown, with $...$ for inline math and $$ on separate lines for display math. Keep citations and links verifiable. Return a draft in chat for review without changing any files.';
 
+export function formatObsidianPrompt(prompt: string): string {
+  return `${prompt}\n\n${FORMATTING}`;
+}
+
 export const OBSIDIAN_PROMPTS = [
   {
     label: '论文精读 / Read paper',
@@ -29,7 +33,7 @@ export function addObsidianPromptMenu(parent: HTMLElement, insert: (prompt: stri
   button.addEventListener('click', () => {
     const menu = new Menu();
     for (const { label, prompt } of OBSIDIAN_PROMPTS) {
-      menu.addItem(item => item.setTitle(label).onClick(() => insert(`${prompt}\n\n${FORMATTING}`)));
+      menu.addItem(item => item.setTitle(label).onClick(() => insert(formatObsidianPrompt(prompt))));
     }
     const rect = button.getBoundingClientRect();
     menu.showAtPosition({ x: rect.left, y: rect.top });

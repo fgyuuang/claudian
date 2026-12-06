@@ -1,5 +1,5 @@
 import type { TFile, ViewStateResult, WorkspaceLeaf } from 'obsidian';
-import { ItemView, Notice, Scope, setIcon } from 'obsidian';
+import { ItemView, Menu, Notice, Scope, setIcon } from 'obsidian';
 
 import { StartupProfiler } from '@/core/performance/StartupProfiler';
 import { getHiddenCommandSet } from '@/core/providers/commands/hiddenCommands';
@@ -27,6 +27,8 @@ import {
 } from '@/features/chat/utils/animationFrame';
 import { ChatPresentationPlacement } from '@/features/chat/view/ChatPresentationPlacement';
 import { DualPaneLayout, type DualPaneLayoutElements } from '@/features/chat/view/DualPaneLayout';
+import type { WebChatBridge } from '@/features/chat/web-chat/WebChatBridge';
+import { WebChatView } from '@/features/chat/web-chat/WebChatView';
 import type { ZenModeSlots, ZenModeSource, ZenPresentationPort } from '@/features/chat/zen/types';
 import { VaultMentionDataProvider } from '@/shared/mention/VaultMentionDataProvider';
 
@@ -45,6 +47,10 @@ export class ClaudianView extends ItemView implements ZenModeSource {
   private tabContentEl: HTMLElement | null = null;
   private newTabButtonEl: HTMLElement | null = null;
   private viewContainerEl: HTMLElement | null = null;
+  private webChat: WebChatView | null = null;
+  private setWebChatMode: ((web: boolean) => void) | null = null;
+  private openChatModeMenu: ((anchor: HTMLElement) => void) | null = null;
+  private webChatThread = '';
   private readonly mentionDataProvider: VaultMentionDataProvider;
   private releaseMentionCacheEvents: (() => void) | null = null;
 
@@ -60,7 +66,10 @@ export class ClaudianView extends ItemView implements ZenModeSource {
   private readonly layout: DualPaneLayout;
   private readonly presentation: ChatPresentationPlacement;
 
-  constructor(leaf: WorkspaceLeaf, plugin: ChatFeatureHost) {
+  constructor(leaf: WorkspaceLeaf, plugin: ChatFeatureHost, private readonly webChatOptions?: {
+    bridge: WebChatBridge;
+    openSettings(): void;
+  }) {
     super(leaf);
     this.plugin = plugin;
     this.mentionDataProvider = new VaultMentionDataProvider(plugin.app);
@@ -161,10 +170,16 @@ export class ClaudianView extends ItemView implements ZenModeSource {
   }
 
   getState(): Record<string, unknown> {
-    return this.tabWorkspace.getState();
+    const state = this.tabWorkspace.getState();
+    const thread = this.webChat?.thread || this.webChatThread;
+    return thread ? { ...state, webChatThread: thread } : state;
   }
 
   async setState(state: unknown, _result: ViewStateResult): Promise<void> {
+    if (state && typeof state === 'object' && 'webChatThread' in state && typeof state.webChatThread === 'string') {
+      this.webChatThread = state.webChatThread;
+      this.webChat?.restoreThread({ thread: this.webChatThread });
+    }
     await this.tabWorkspace.setState(state);
   }
 
@@ -250,7 +265,8 @@ export class ClaudianView extends ItemView implements ZenModeSource {
     this.viewContainerEl.empty();
     this.viewContainerEl.addClass('claudian-container');
 
-    const layoutElements = this.buildViewLayout(this.viewContainerEl);
+    const layoutHost = this.webChatOptions ? this.mountChatModes(this.viewContainerEl) : this.viewContainerEl;
+    const layoutElements = this.buildViewLayout(layoutHost);
     if (!this.tabContentEl) return;
     // Measure before restoration so restored tabs and the nav row see the final layout.
     this.layout.initialize(layoutElements);
@@ -354,6 +370,11 @@ export class ClaudianView extends ItemView implements ZenModeSource {
   }
 
   async onClose() {
+    this.webChatThread = this.webChat?.thread || this.webChatThread;
+    this.webChat?.dispose();
+    this.webChat = null;
+    this.setWebChatMode = null;
+    this.openChatModeMenu = null;
     const lifecycleRevision = this.tabWorkspace.beginClose();
     // Zen presentation returns synchronously before asynchronous shutdown proceeds.
     this.stopZenModeSource();
@@ -408,11 +429,50 @@ export class ClaudianView extends ItemView implements ZenModeSource {
     const chatPanelEl = containerEl.createDiv({ cls: 'claudian-chat-panel' });
     this.tabContentEl = chatPanelEl.createDiv({ cls: 'claudian-tab-content-container' });
     this.presentation.mount(chatPanelEl);
+    if (this.openChatModeMenu) {
+      this.presentation.mountModeControl(button => this.openChatModeMenu?.(button));
+    }
 
     const resizerEl = containerEl.createDiv({ cls: 'claudian-session-resizer' });
     const sidebarEl = containerEl.createDiv({ cls: 'claudian-session-sidebar' });
     this.sessions.mountSidebar(sidebarEl);
     return { containerEl, resizerEl, sidebarEl };
+  }
+
+  private mountChatModes(root: HTMLElement): HTMLElement {
+    const options = this.webChatOptions!;
+    const chinese = this.plugin.settings.locale.startsWith('zh');
+    const body = root.createDiv({ cls: 'claudian-chat-mode-body' });
+    const nativeHost = body.createDiv({ cls: 'claudian-container' });
+    const webHost = body.createDiv({ cls: 'claudian-chat-mode-web' });
+    this.setWebChatMode = (showWeb) => {
+      nativeHost.inert = showWeb;
+      webHost.hidden = !showWeb;
+      if (showWeb && !this.webChat) {
+        this.webChat = new WebChatView(this.app, this, options.bridge, () => options.openSettings(), chinese,
+          anchor => this.openChatModeMenu?.(anchor));
+        this.webChat.restoreThread({ thread: this.webChatThread });
+        void this.webChat.mount(webHost).catch(error => {
+          new Notice(error instanceof Error ? error.message : String(error));
+        });
+      }
+    };
+    this.openChatModeMenu = (anchor) => {
+      const menu = new Menu();
+      const isWeb = !webHost.hidden;
+      menu.addItem(item => item.setTitle('Claudian').setIcon('bot').setChecked(!isWeb)
+        .onClick(() => this.setWebChatMode?.(false)));
+      menu.addItem(item => item.setTitle('Web chat').setIcon('globe').setChecked(isWeb)
+        .onClick(() => this.setWebChatMode?.(true)));
+      const rect = anchor.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.top });
+    };
+    this.setWebChatMode(false);
+    return nativeHost;
+  }
+
+  showWebChat(): void {
+    this.setWebChatMode?.(true);
   }
 
   /**

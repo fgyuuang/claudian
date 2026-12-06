@@ -65,6 +65,15 @@ export class WebChatBridge {
   #pending: Pending | null = null;
   #opening: Promise<void> | null = null;
   #closed = false;
+  readonly #tabs = new Map<string, number>();
+
+  availableThreads(): string[] {
+    const now = Date.now();
+    for (const [thread, seen] of this.#tabs) {
+      if (now - seen > 8000) this.#tabs.delete(thread);
+    }
+    return [...this.#tabs.keys()];
+  }
 
   async pairingCode(): Promise<string> {
     if (this.#closed) throw new Error('Web Chat is closed.');
@@ -129,6 +138,9 @@ export class WebChatBridge {
       chunks.push(part);
     }
     const body = record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    if (req.url === '/claim' && typeof body?.thread === 'string' && parseChatThread(body.thread) === body.thread) {
+      this.#tabs.set(body.thread, Date.now());
+    }
     const pending = this.#pending;
     if (!body || !pending || pending.thread !== body.thread) {
       res.writeHead(204).end();

@@ -45,7 +45,7 @@ import { SessionMessagingService } from './features/chat/session-messaging/Sessi
 import { createChatSessionRuntime } from './features/chat/sessions/createChatSessionRuntime';
 import { SessionRuntimePool } from './features/chat/sessions/SessionRuntimePool';
 import { WebChatBridge } from './features/chat/web-chat/WebChatBridge';
-import { WEB_CHAT_VIEW, WebChatView } from './features/chat/web-chat/WebChatView';
+import { WEB_CHAT_VIEW } from './features/chat/web-chat/WebChatView';
 import { createChatFocusCommand } from './features/chat/workspace/ChatFocusCommand';
 import { createChatTabCommands } from './features/chat/workspace/ChatTabCommands';
 import { ChatViewPublisher } from './features/chat/workspace/ChatViewPublisher';
@@ -117,18 +117,18 @@ export default class ClaudianPlugin extends Plugin {
 
       this.registerView(
         VIEW_TYPE_CLAUDIAN,
-        (leaf) => new ClaudianView(leaf, this.chatHost)
+        (leaf) => new ClaudianView(leaf, this.chatHost, {
+          bridge: this.webChatBridge,
+          openSettings: () => this.openWebChatSettings(),
+        })
       );
-      this.registerView(WEB_CHAT_VIEW, leaf => new WebChatView(leaf, this.webChatBridge));
+      this.app.workspace.onLayoutReady(() => {
+        if (!this.isUnloading) this.app.workspace.detachLeavesOfType(WEB_CHAT_VIEW);
+      });
       this.addCommand({
         id: 'open-web-chat',
         name: 'Open web chat',
-        callback: async () => {
-          const workspace = this.app.workspace;
-          const leaf = workspace.getLeavesOfType(WEB_CHAT_VIEW)[0] ?? workspace.getLeaf('tab');
-          await leaf.setViewState({ type: WEB_CHAT_VIEW, active: true });
-          await workspace.revealLeaf(leaf);
-        },
+        callback: () => this.activateWebChat(),
       });
       registerFileMenu({
         app: this.app,
@@ -173,7 +173,13 @@ export default class ClaudianPlugin extends Plugin {
         },
       });
 
-      this.settingsTab = new ClaudianSettingTab(this.app, this, this.featureHost);
+      this.settingsTab = new ClaudianSettingTab(this.app, this, this.featureHost, {
+        bridge: this.webChatBridge,
+        openChat: () => {
+          this.getSettingsWindow()?.close();
+          return this.activateWebChat();
+        },
+      });
       this.addSettingTab(this.settingsTab);
       this.sessionMetadata.scheduleRemainingLoad();
       this.app.workspace.onLayoutReady(() => {
@@ -195,6 +201,30 @@ export default class ClaudianPlugin extends Plugin {
     } finally {
       StartupProfiler.finishOnload();
     }
+  }
+
+  private async activateWebChat(): Promise<void> {
+    const workspace = this.app.workspace;
+    const rightChat = workspace.getLeavesOfType(VIEW_TYPE_CLAUDIAN)
+      .find(leaf => leaf.getRoot() === workspace.rightSplit);
+    const target = rightChat ?? workspace.getRightLeaf(false);
+    if (!target) return;
+    if (!rightChat) await target.setViewState({ type: VIEW_TYPE_CLAUDIAN, active: true });
+    await this.views.activateView(target);
+    if (target.view instanceof ClaudianView) target.view.showWebChat();
+  }
+
+  private openWebChatSettings(): void {
+    const settings = this.getSettingsWindow();
+    this.settingsTab?.selectWebChatProvider();
+    settings?.open();
+    settings?.openTabById(this.manifest.id);
+  }
+
+  private getSettingsWindow(): { open(): void; close(): void; openTabById(id: string): void } | undefined {
+    return (this.app as typeof this.app & {
+      setting?: ReturnType<ClaudianPlugin['getSettingsWindow']>;
+    }).setting;
   }
 
   onunload(): void {

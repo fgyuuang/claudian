@@ -1,3 +1,5 @@
+import { setIcon } from 'obsidian';
+
 import type { ChatTab, TabTranscriptPlacement } from '@/features/chat/tabs/ChatTab';
 import type { ZenModeSlots } from '@/features/chat/zen/types';
 
@@ -46,6 +48,19 @@ export class ChatPresentationPlacement {
   attachNavRow(navRowContentEl: HTMLElement): void {
     this.navRowContentEl = navRowContentEl;
     this.inputNavRowHostEl?.appendChild(navRowContentEl);
+  }
+
+  mountModeControl(open: (button: HTMLElement) => void): void {
+    if (!this.inputFooterEl || !this.activeInputSlotEl) return;
+    const row = this.inputFooterEl.createDiv({ cls: 'claudian-composer-mode-row' });
+    this.inputFooterEl.insertBefore(row, this.activeInputSlotEl);
+    const button = row.createEl('button', {
+      cls: 'claudian-composer-mode',
+      attr: { type: 'button', 'aria-label': 'Chat mode', 'aria-haspopup': 'menu' },
+    });
+    button.createSpan({ text: 'Claudian' });
+    setIcon(button.createSpan(), 'chevron-down');
+    button.addEventListener('click', () => open(button));
   }
 
   /** View controls that keep the active tab's selection context while focused. */

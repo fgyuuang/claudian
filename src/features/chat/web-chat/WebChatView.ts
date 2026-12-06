@@ -1,6 +1,6 @@
-import { ItemView, MarkdownView, Menu, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
+import { type App, type Component, MarkdownView, Menu, Notice, setIcon } from 'obsidian';
 
-import { addObsidianPromptMenu } from '@/features/chat/composer/ObsidianPrompts';
+import { formatObsidianPrompt, OBSIDIAN_PROMPTS } from '@/features/chat/composer/ObsidianPrompts';
 import { importOphelExport } from '@/features/chat/notes/importOphelExport';
 import { saveChatNote } from '@/features/chat/notes/saveChatNote';
 import { MarkdownContentRenderer } from '@/features/chat/rendering/markdown/MarkdownContentRenderer';
@@ -15,7 +15,7 @@ interface Turn {
   text: string;
 }
 
-export class WebChatView extends ItemView {
+export class WebChatView {
   #renderer?: MarkdownContentRenderer;
   #address?: HTMLInputElement;
   #restoredThread = '';
@@ -24,39 +24,60 @@ export class WebChatView extends ItemView {
   #busy = false;
   #editId: string | null = null;
   #revision = 0;
+  #refreshTimer?: number;
 
-  constructor(leaf: WorkspaceLeaf, private readonly bridge: WebChatBridge) {
-    super(leaf);
+  constructor(
+    private readonly app: App,
+    private readonly component: Component,
+    private readonly bridge: WebChatBridge,
+    private readonly settings: () => void,
+    private readonly chinese: boolean,
+    private readonly openModeMenu: (button: HTMLElement) => void,
+  ) {}
+
+  get thread(): string {
+    return this.#thread || this.#restoredThread;
   }
 
-  getViewType(): string { return WEB_CHAT_VIEW; }
-  getDisplayText(): string { return 'Claudian web chat'; }
-  getIcon(): string { return 'messages-square'; }
-  getState(): Record<string, unknown> {
-    return { ...super.getState(), thread: this.#thread || this.#restoredThread };
-  }
-
-  async setState(state: unknown, result: ViewStateResult): Promise<void> {
-    await super.setState(state, result);
+  restoreThread(state: unknown): void {
     if (this.#thread || !state || typeof state !== 'object' || !('thread' in state) || typeof state.thread !== 'string') return;
     this.#restoredThread = parseChatThread(state.thread) ?? '';
     if (this.#address) this.#address.value = this.#restoredThread;
   }
 
-  protected async onOpen(): Promise<void> {
-    const root = this.contentEl;
+  private label(english: string, chinese: string): string {
+    return this.chinese ? chinese : english;
+  }
+
+  async mount(root: HTMLElement): Promise<void> {
     root.empty();
     root.addClass('claudian-web-chat');
     const threadRow = root.createDiv({ cls: 'claudian-web-chat-controls' });
     const address = threadRow.createEl('input', {
       type: 'url', attr: { 'aria-label': 'Conversation URL' },
     });
+    address.hidden = true;
     address.value = this.#thread || this.#restoredThread;
     this.#address = address;
     const transcript = root.createDiv({ cls: 'claudian-web-chat-transcript' });
-    this.#renderer = new MarkdownContentRenderer(this.app, this, transcript, () => '', () => undefined);
-    const composer = root.createEl('textarea', { attr: { 'aria-label': 'Message', rows: '3' } });
-    const toolbar = root.createDiv({ cls: 'claudian-web-chat-controls' });
+    this.#renderer = new MarkdownContentRenderer(this.app, this.component, transcript, () => '', () => undefined);
+    const setup = transcript.createDiv({ cls: 'claudian-web-chat-setup' });
+    const footer = root.createDiv({ cls: 'claudian-web-chat-footer' });
+    const quick = footer.createDiv({ cls: 'claudian-web-chat-prompts' });
+    const input = footer.createDiv({ cls: 'claudian-web-chat-input' });
+    const modeRow = input.createDiv({ cls: 'claudian-composer-mode-row' });
+    const mode = modeRow.createEl('button', {
+      cls: 'claudian-composer-mode',
+      attr: { type: 'button', 'aria-label': this.label('Chat mode', '聊天模式'), 'aria-haspopup': 'menu' },
+    });
+    const connection = mode.createSpan({ cls: 'claudian-web-chat-connection', attr: { 'aria-hidden': 'true' } });
+    mode.createSpan({ text: 'Web Chat' });
+    setIcon(mode.createSpan(), 'chevron-down');
+    mode.addEventListener('click', () => this.openModeMenu(mode));
+    const composer = input.createEl('textarea', {
+      attr: { 'aria-label': this.label('Message', '消息'), rows: '3', placeholder: this.label('Ask about your notes…', '就当前笔记或选段提问…') },
+    });
+    const toolbar = input.createDiv({ cls: 'claudian-web-chat-controls' });
     const status = root.createDiv({ attr: { role: 'status', 'aria-live': 'polite' } });
     const button = (parent: HTMLElement, label: string, icon: string, action: () => unknown) => {
       const el = parent.createEl('button', { attr: { type: 'button', 'aria-label': label } });
@@ -64,25 +85,34 @@ export class WebChatView extends ItemView {
       el.addEventListener('click', () => { void action(); });
       return el;
     };
-    const refresh = button(threadRow, 'Load or refresh conversation', 'refresh-cw', () => update('read'));
-    button(threadRow, 'Open conversation in Edge', 'external-link', () => {
-      const url = parseChatThread(address.value);
-      if (url) window.open(url);
-      else new Notice('Enter the conversation URL.');
-    });
-    button(threadRow, 'Copy Edge pairing code', 'link', async () => {
-      try {
-        await navigator.clipboard.writeText(await this.bridge.pairingCode());
-        new Notice('Pairing code copied.');
-      } catch (error) {
-        status.setText(String(error));
+    const openBrowser = (url: string) => window.open(url);
+    button(threadRow, this.label('New ChatGPT conversation', '新建 ChatGPT 对话'), 'plus', () => openBrowser('https://chatgpt.com/'));
+    const refresh = button(threadRow, this.label('Refresh conversation', '刷新对话'), 'refresh-cw', () => update('read'));
+    button(threadRow, this.label('Choose an open conversation', '选择已打开的对话'), 'history', () => {
+      const threads = this.bridge.availableThreads();
+      const menu = new Menu();
+      for (const [index, url] of threads.entries()) {
+        menu.addItem(item => item.setTitle(`${this.label('Open chat', '已打开的对话')} ${index + 1} · ${url.slice(-8)}`)
+          .onClick(() => { address.value = url; void update('read'); }));
       }
+      menu.addItem(item => item.setTitle(this.label('Enter conversation URL', '手动输入对话链接'))
+        .onClick(() => { address.hidden = false; address.focus(); }));
+      const rect = threadRow.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom });
     });
-    addObsidianPromptMenu(toolbar, prompt => {
-      if (this.#busy) return;
-      composer.value += `${composer.value.trim() ? '\n\n' : ''}${prompt}`;
-      composer.focus();
+    button(threadRow, this.label('Open conversation in browser', '在浏览器打开'), 'external-link', () => {
+      openBrowser(parseChatThread(address.value) ?? 'https://chatgpt.com/');
     });
+    button(threadRow, this.label('Web Chat provider settings', 'Web Chat 供应商设置'), 'sliders-horizontal', this.settings);
+    for (const { label, prompt } of OBSIDIAN_PROMPTS) {
+      const [zh, en] = label.split(' / ');
+      const chip = quick.createEl('button', { text: this.label(en, zh), attr: { type: 'button' } });
+      chip.addEventListener('click', () => {
+        if (this.#busy) return;
+        composer.value += `${composer.value.trim() ? '\n\n' : ''}${formatObsidianPrompt(prompt)}`;
+        composer.focus();
+      });
+    }
     button(toolbar, 'Insert note context', 'paperclip', () => {
       if (this.#busy) return;
       const workspace = this.app.workspace;
@@ -116,7 +146,12 @@ export class WebChatView extends ItemView {
     });
 
     const syncControls = () => {
-      const ready = parseChatThread(address.value) === this.#thread;
+      const explicit = parseChatThread(address.value);
+      const threads = this.bridge.availableThreads();
+      const ready = !!this.#thread && explicit === this.#thread
+        && threads.includes(this.#thread);
+      connection.toggleClass('is-connected', threads.length > 0);
+      mode.setAttribute('aria-description', threads.length ? this.label('Connected', '已连接') : this.label('Offline', '未连接'));
       refresh.disabled = this.#busy;
       address.disabled = this.#busy;
       send.disabled = this.#busy || !ready;
@@ -137,6 +172,7 @@ export class WebChatView extends ItemView {
       if (!renderer) return;
       renderer.release();
       transcript.empty();
+      if (!this.#turns.length) transcript.appendChild(setup);
       const latest = [...this.#turns].reverse().find(turn => turn.role === 'user');
       let previous: Turn | undefined;
       for (const turn of this.#turns) {
@@ -188,17 +224,19 @@ export class WebChatView extends ItemView {
         await saveChatNote(this.app, turns.map(turn => `## ${turn.role === 'user' ? 'You' : 'ChatGPT'}\n\n${turn.text}`).join('\n\n'), undefined, this.#thread);
       } catch (error) { new Notice(String(error)); }
     };
-    button(toolbar, 'Export conversation', 'download', () => exportChat());
+    toolbar.createSpan({ cls: 'claudian-web-chat-model', text: 'web/chatgpt.com' });
+    toolbar.appendChild(send);
+    button(threadRow, this.label('Export conversation', '导出对话'), 'download', () => exportChat());
     const importFile = toolbar.createEl('input', { type: 'file', attr: { accept: '.md,.zip' } });
     importFile.hidden = true;
-    button(toolbar, 'Import Ophel export', 'file-up', () => importFile.click());
+    button(threadRow, this.label('Import Ophel export', '导入 Ophel'), 'file-up', () => importFile.click());
     importFile.addEventListener('change', () => {
       const file = importFile.files?.[0];
       importFile.value = '';
       if (!file || !/\.(?:md|zip)$/i.test(file.name)) return;
       void importOphelExport(this.app, file).catch((error: unknown) => new Notice(String(error)));
     });
-    button(toolbar, 'Save a turn', 'file-plus', () => {
+    button(threadRow, this.label('Save a turn', '保存一轮为笔记'), 'file-plus', () => {
       const menu = new Menu();
       for (const [index, turn] of this.#turns.entries()) {
         if (turn.role !== 'user') continue;
@@ -212,7 +250,8 @@ export class WebChatView extends ItemView {
     });
 
     const update = async (kind: WebCommand['kind']) => {
-      const thread = parseChatThread(address.value);
+      const threads = this.bridge.availableThreads();
+      const thread = parseChatThread(address.value) ?? (threads.length === 1 ? threads[0] : null);
       if (!thread) {
         status.setText('Enter the conversation URL.');
         return;
@@ -229,6 +268,7 @@ export class WebChatView extends ItemView {
       const command: WebCommand = kind === 'read' ? { kind }
         : kind === 'edit' && target ? { kind, target, tail, text } : { kind: 'send', tail, text };
       const revision = this.#revision;
+      const threadChanged = thread !== this.#thread;
       this.#busy = true;
       syncControls();
       status.setText(kind === 'read' ? 'Reading conversation…' : 'Waiting for ChatGPT…');
@@ -242,6 +282,8 @@ export class WebChatView extends ItemView {
         }
         this.#thread = thread;
         address.value = thread;
+        address.hidden = true;
+        if (threadChanged) this.#editId = null;
         this.app.workspace.requestSaveLayout();
         await render();
         status.setText(`${result.length} visible messages loaded.`);
@@ -254,11 +296,32 @@ export class WebChatView extends ItemView {
         }
       }
     };
+    setup.createEl('p', { text: this.label('Connect a ChatGPT tab to start.', '连接一个 ChatGPT 标签页。') });
+    const setupButton = setup.createEl('button', { text: this.label('Set up Web Chat', '配置 Web Chat'), attr: { type: 'button' } });
+    setupButton.addEventListener('click', this.settings);
+    address.addEventListener('keydown', event => {
+      if (event.key === 'Enter') void update('read');
+    });
+    let autoLoaded = '';
+    const refreshConnection = () => {
+      syncControls();
+      const threads = this.bridge.availableThreads();
+      const explicit = parseChatThread(address.value);
+      const candidate = explicit && threads.includes(explicit) ? explicit
+        : !address.value && threads.length === 1 ? threads[0] : '';
+      if (!root.hidden && !this.#busy && !this.#thread && candidate && candidate !== autoLoaded) {
+        autoLoaded = candidate;
+        void update('read');
+      }
+    };
+    this.#refreshTimer = window.setInterval(refreshConnection, 1000);
     syncControls();
     await render();
   }
 
-  protected async onClose(): Promise<void> {
+  dispose(): void {
+    if (this.#refreshTimer !== undefined) window.clearInterval(this.#refreshTimer);
+    this.#refreshTimer = undefined;
     this.#revision++;
     this.#busy = false;
     this.#editId = null;

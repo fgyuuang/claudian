@@ -136,11 +136,16 @@ async function poll() {
     if (!thread) return;
     const job = await chrome.runtime.sendMessage({ route: 'claim', thread });
     if (!job) return;
+    const keepalive = setInterval(() => {
+      chrome.runtime.sendMessage({ route: 'keepalive', thread }).catch(() => {});
+    }, 10000);
     let result;
     try {
       result = { messages: await run(thread, job.command) };
     } catch (error) {
       result = { error: error.message };
+    } finally {
+      clearInterval(keepalive);
     }
     await chrome.runtime.sendMessage({ route: 'result', thread, id: job.id, ...result });
   } catch {
