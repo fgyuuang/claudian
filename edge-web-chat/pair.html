@@ -1,13 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <meta charset="utf-8">
-<title>Pair with Claudian</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claudian Web Chat Bridge</title>
+<link rel="stylesheet" href="pair.css">
 <form>
-  <label for="code">Claudian pairing code</label>
+  <h1>Claudian Web Chat</h1>
+  <output role="status" aria-live="polite"></output>
+  <label for="code"></label>
   <input id="code" type="password" autocomplete="off" required>
-  <button type="submit">Pair</button>
-  <button type="button" id="disconnect">Disconnect</button>
-  <output aria-live="polite"></output>
+  <div class="actions">
+    <button type="submit"></button>
+    <button type="button" id="disconnect"></button>
+  </div>
 </form>
 <script src="pair.js"></script>
 </html>

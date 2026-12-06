@@ -16,6 +16,12 @@ it('restricts claims to the paired browser and the bound thread, then delivers o
         },
         body: JSON.stringify(payload),
       });
+    expect(bridge.browserConnected()).toBe(false);
+    expect((await post('heartbeat', {}, 'wrong')).status).toBe(403);
+    expect(bridge.browserConnected()).toBe(false);
+    expect((await post('heartbeat', {})).status).toBe(204);
+    expect(bridge.browserConnected()).toBe(true);
+    expect(bridge.availableThreads()).toEqual([]);
     const command = { kind: 'edit', text: 'Revised', target: 'question-id', tail: 'old-answer' } as const;
     const result = bridge.request(thread, command);
     expect((await post('claim', { thread }, 'wrong')).status).toBe(403);
@@ -30,6 +36,9 @@ it('restricts claims to the paired browser and the bound thread, then delivers o
     const messages = [{ id: 'answer-id', role: 'assistant', html: '<p>Answer</p>' }];
     expect((await post('result', { thread, id: lease.id, messages })).status).toBe(204);
     await expect(result).resolves.toEqual(messages);
+    expect((await post('disconnect', {})).status).toBe(204);
+    expect(bridge.browserConnected()).toBe(false);
+    expect(bridge.availableThreads()).toEqual([]);
   } finally {
     bridge.close();
   }

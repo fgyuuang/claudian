@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { clearTimeout, setTimeout } from 'node:timers';
 
-import { parseChatThread } from './webProviders';
+import { parseChatThread, WEB_PROVIDERS, type WebProvider } from './webProviders';
 
 const HOST = '127.0.0.1';
 const MAX_BODY = 4 * 1024 * 1024;
@@ -24,8 +24,13 @@ interface Pending {
   thread: string;
   command: WebCommand;
   claimed: boolean;
-  finish(error?: Error, value?: WebMessage[]): void;
+  fresh: boolean;
+  opening: boolean;
+  onClaim(): void;
+  finish(error?: Error, value?: WebReply): void;
 }
+
+interface WebReply { thread: string; messages: WebMessage[] }
 
 function decodeMessages(value: unknown): WebMessage[] | null {
   if (!Array.isArray(value)) return null;
@@ -56,6 +61,7 @@ export class WebChatBridge {
   #pending: Pending | null = null;
   #opening: Promise<void> | null = null;
   #closed = false;
+  #lastBrowserContact = 0;
   readonly #tabs = new Map<string, { time: number; title: string }>();
   readonly #listeners = new Set<() => void>();
 
@@ -69,6 +75,10 @@ export class WebChatBridge {
 
   availableThreads(): string[] {
     return this.conversations().map(entry => entry.url);
+  }
+
+  browserConnected(): boolean {
+    return this.#lastBrowserContact > Date.now() - 80_000;
   }
 
   subscribe(listener: () => void): () => void {
@@ -97,22 +107,38 @@ export class WebChatBridge {
   }
 
   async request(thread: string, command: WebCommand): Promise<WebMessage[]> {
+    if (parseChatThread(thread) !== thread) throw new Error('Invalid conversation URL.');
+    return (await this.#request(thread, command, false)).messages;
+  }
+
+  startConversation(provider: WebProvider, text: string): Promise<WebReply> {
+    return this.#request(provider.home, { kind: 'send', text, tail: '' }, true);
+  }
+
+  async #request(thread: string, command: WebCommand, fresh: boolean): Promise<WebReply> {
     await this.pairingCode();
-    if (this.#closed || parseChatThread(thread) !== thread || this.#pending) throw new Error('Web Chat is unavailable or busy.');
+    if (this.#closed || this.#pending) throw new Error('Web Chat is unavailable or busy.');
     return new Promise((resolve, reject) => {
-      const finish = (error?: Error, value?: WebMessage[]) => {
+      const finish: Pending['finish'] = (error, value) => {
         clearTimeout(timer);
         this.#pending = null;
         if (error) reject(error);
-        else resolve(value ?? []);
+        else if (value) resolve(value);
+        else reject(new Error('The browser returned no conversation.'));
       };
-      const timer = setTimeout(() => {
-        const claimed = this.#pending?.claimed;
-        finish(new Error(claimed
-          ? 'The browser did not confirm the result. Check the original conversation before retrying.'
-          : 'No paired Edge tab claimed this thread. Open it in Edge and check the connection.'));
-      }, command.kind === 'read' ? 10_000 : 185_000);
-      this.#pending = { id: randomBytes(12).toString('hex'), thread, command, claimed: false, finish };
+      let timer = setTimeout(() => finish(new Error(fresh
+        ? 'Edge did not report a ready new chat. Check the website and sign in if prompted.'
+        : 'No paired Edge tab claimed this thread. Open it in Edge and check the connection.')),
+      fresh ? 55_000 : 10_000);
+      this.#pending = {
+        id: randomBytes(12).toString('hex'), thread, command, fresh, claimed: false, opening: false,
+        finish,
+        onClaim: () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(new Error('The browser did not confirm the result. Check the original conversation before retrying.')),
+            command.kind === 'read' ? 10_000 : 185_000);
+        },
+      };
     });
   }
 
@@ -132,9 +158,30 @@ export class WebChatBridge {
       res.writeHead(403).end();
       return;
     }
-    if (req.method !== 'POST' || !['/claim', '/result'].includes(req.url ?? '')
+    if (req.method !== 'POST' || !['/heartbeat', '/disconnect', '/claim', '/result'].includes(req.url ?? '')
       || req.headers['content-type'] !== 'application/json') {
       res.writeHead(404).end();
+      return;
+    }
+    if (req.url === '/disconnect' || req.url === '/heartbeat') {
+      const previouslyConnected = this.browserConnected();
+      if (req.url === '/disconnect') {
+        this.#lastBrowserContact = 0;
+        this.#tabs.clear();
+      } else {
+        this.#lastBrowserContact = Date.now();
+      }
+      req.resume();
+      const pending = this.#pending;
+      if (req.url === '/heartbeat' && req.headers['x-claudian-worker'] === '1' && pending?.fresh && !pending.opening) {
+        pending.opening = true;
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+          open: { id: pending.id, url: pending.thread },
+        }));
+      } else res.writeHead(204).end();
+      if (previouslyConnected !== this.browserConnected()) {
+        for (const notify of this.#listeners) notify();
+      }
       return;
     }
     const chunks: Buffer[] = [];
@@ -146,27 +193,35 @@ export class WebChatBridge {
       chunks.push(part);
     }
     const body = record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    const pending = this.#pending;
     if (req.url === '/claim' && typeof body?.thread === 'string' && parseChatThread(body.thread) === body.thread) {
       const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : '';
       const previous = this.#tabs.get(body.thread);
       this.#tabs.set(body.thread, { time: Date.now(), title });
       if (!previous || previous.title !== title) for (const notify of this.#listeners) notify();
     }
-    const pending = this.#pending;
     if (!body || !pending || pending.thread !== body.thread) {
       res.writeHead(204).end();
       return;
     }
-    if (req.url === '/claim' && !pending.claimed) {
+    if (req.url === '/claim' && !pending.claimed && (!pending.fresh || (
+      body.launch === pending.id && body.ready === true && WEB_PROVIDERS.some(provider => provider.home === body.thread)
+    ))) {
       pending.claimed = true;
+      pending.onClaim();
       res.writeHead(200, { 'Content-Type': 'application/json' })
-        .end(JSON.stringify({ id: pending.id, command: pending.command }));
+        .end(JSON.stringify({ id: pending.id, command: pending.command, fresh: pending.fresh }));
       return;
     }
     if (req.url === '/result' && pending.claimed && pending.id === body.id) {
       const messages = decodeMessages(body.messages);
-      if (messages) pending.finish(undefined, messages);
+      const thread = pending.fresh && typeof body.conversation === 'string'
+        && parseChatThread(body.conversation) === body.conversation && new URL(body.conversation).origin === new URL(pending.thread).origin
+        ? body.conversation : pending.fresh ? null : pending.thread;
+      if (messages && thread) pending.finish(undefined, { thread, messages });
       else pending.finish(new Error(typeof body.error === 'string' ? body.error : 'Invalid transcript from Edge.'));
+    } else if (req.url === '/result' && pending.fresh && !pending.claimed && pending.id === body.id && typeof body.error === 'string') {
+      pending.finish(new Error(body.error));
     }
     res.writeHead(204).end();
   }

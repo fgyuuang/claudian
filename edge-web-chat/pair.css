@@ -1,0 +1,21 @@
+:root { color-scheme: light dark; }
+body {
+  box-sizing: border-box;
+  width: 320px;
+  margin: 0;
+  padding: 16px;
+  color: CanvasText;
+  background: Canvas;
+  font: 14px system-ui, sans-serif;
+}
+h1 { margin: 0; font-size: 16px; }
+form { display: grid; gap: 10px; }
+input, button { font: inherit; padding: 7px 9px; border-radius: 6px; }
+input { min-width: 0; border: 1px solid GrayText; }
+button { cursor: pointer; border: 1px solid GrayText; }
+button:disabled { cursor: default; }
+button[type="submit"] { background: #216b56; color: #fff; border-color: transparent; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+output { display: block; min-height: 2lh; padding-bottom: 8px; border-bottom: 1px solid GrayText; }
+output[data-state="connected"] { color: light-dark(#176549, #79d5ae); }
+output[data-state="error"] { color: light-dark(#a52a29, #ff9b97); }

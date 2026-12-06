@@ -89,6 +89,7 @@ export class WebChatView {
       attr: { 'aria-label': this.label('Message', '消息'), rows: '3', placeholder: this.label('Ask about your notes…', '就当前笔记或选段提问…') },
     });
     const toolbar = input.createDiv({ cls: 'claudian-web-chat-controls' });
+    const connection = footer.createDiv({ cls: 'claudian-web-chat-connection', attr: { role: 'status' } });
     const status = root.createDiv({ attr: { role: 'status', 'aria-live': 'polite' } });
     const button = (parent: HTMLElement, label: string, icon: string, action: () => unknown) => {
       const el = parent.createEl('button', { attr: { type: 'button', 'aria-label': label } });
@@ -97,7 +98,16 @@ export class WebChatView {
       return el;
     };
     const openBrowser = (url: string) => window.open(url);
-    button(threadRow, this.label('New web conversation', '新建网页对话'), 'plus', () => openBrowser(this.#provider.home));
+    const newChat = button(threadRow, this.label('New conversation', '新建对话'), 'plus', () => {
+      if (this.#busy) return;
+      if (this.#editId) {
+        new Notice(this.label('Finish or cancel editing before starting a conversation.', '请先完成或取消编辑。'));
+        return;
+      }
+      resetConversation();
+      status.setText(this.label('New conversation', '新对话'));
+      composer.focus();
+    });
     const refresh = button(threadRow, this.label('Refresh conversation', '刷新对话'), 'refresh-cw', () => update('read'));
     button(threadRow, this.label('Choose an open conversation', '选择已打开的对话'), 'history', () => {
       const menu = new Menu();
@@ -121,6 +131,7 @@ export class WebChatView {
       chip.addEventListener('click', () => {
         if (this.#busy) return;
         composer.value += `${composer.value.trim() ? '\n\n' : ''}${formatObsidianPrompt(prompt)}`;
+        syncControls();
         composer.focus();
       });
     }
@@ -137,6 +148,7 @@ export class WebChatView {
           const note = selection || editor.getValue();
           const context = `Source: [[${file.path}]] (${selection ? 'selected passage' : 'open note'})\n\n${note}`;
           composer.value += `${composer.value.trim() ? '\n\n' : ''}${context}`;
+          syncControls();
           composer.focus();
         }));
       }
@@ -152,7 +164,6 @@ export class WebChatView {
       cls: 'claudian-web-chat-model claudian-model-btn',
       attr: { type: 'button', 'aria-haspopup': 'menu' },
     });
-    const connection = model.createSpan({ cls: 'claudian-web-chat-connection', attr: { 'aria-hidden': 'true' } });
     const modelLabel = model.createSpan();
     setIcon(model.createSpan(), 'chevron-down');
     model.addEventListener('click', () => {
@@ -179,21 +190,28 @@ export class WebChatView {
     const syncControls = () => {
       const explicit = parseChatThread(address.value);
       const threads = this.bridge.availableThreads();
-      const ready = !!this.#thread && explicit === this.#thread
-        && threads.includes(this.#thread);
+      const paired = this.bridge.browserConnected();
+      const ready = paired && (this.#thread ? explicit === this.#thread && threads.includes(this.#thread) : !address.value);
       const connected = threads.some(url => new URL(url).hostname === this.#provider.id);
-      connection.toggleClass('is-connected', connected);
+      connection.toggleClass('is-connected', paired);
+      const feedback = !paired ? this.label('Browser not connected', '浏览器未连接')
+        : connected ? this.label('Conversation detected', '已连接 · 已检测到网页对话')
+          : this.label('Paired · Ready for a new chat', '已配对 · 可开始新对话');
+      if (connection.textContent !== feedback) connection.setText(feedback);
       modelLabel.setText(`web/${this.#provider.id}`);
       model.setAttribute('aria-label', `Model: ${this.#provider.name}`);
-      model.setAttribute('aria-description', connected ? this.label('Connected', '已连接') : this.label('Offline', '未连接'));
-      refresh.disabled = this.#busy;
+      model.setAttribute('aria-description', feedback);
+      refresh.disabled = this.#busy || !this.#thread;
+      newChat.disabled = this.#busy;
+      setupButton.hidden = paired;
       address.disabled = this.#busy;
-      send.disabled = this.#busy || !ready;
+      send.disabled = this.#busy || !ready || !composer.value.trim();
       composer.disabled = this.#busy;
       cancel.hidden = !this.#editId;
       send.setAttribute('aria-label', this.#editId ? 'Send edited question' : 'Send message');
     };
     address.addEventListener('input', syncControls);
+    composer.addEventListener('input', syncControls);
     composer.addEventListener('keydown', event => {
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !send.disabled) {
         event.preventDefault();
@@ -284,12 +302,13 @@ export class WebChatView {
 
     const update = async (kind: WebCommand['kind']) => {
       const threads = providerThreads();
-      const thread = parseChatThread(address.value) ?? (threads.length === 1 ? threads[0] : null);
-      if (!thread) {
-        status.setText('Enter the conversation URL.');
+      const thread = parseChatThread(address.value) ?? (kind === 'read' && threads.length === 1 ? threads[0] : null);
+      const fresh = kind === 'send' && !this.#thread && !address.value;
+      if (!thread && !fresh) {
+        status.setText(this.label('Select a conversation to load.', '请选择要载入的对话。'));
         return;
       }
-      if (this.#busy || (kind !== 'read' && thread !== this.#thread)) return;
+      if (this.#busy || (!fresh && (!thread || (kind !== 'read' && thread !== this.#thread)))) return;
       if (kind === 'read' && thread !== this.#thread && (this.#editId || (this.#thread && composer.value.trim()))) {
         status.setText(this.label('Clear or send your draft before switching conversations.', '请先发送或清空草稿，再切换对话。'));
         address.value = this.#thread;
@@ -305,23 +324,28 @@ export class WebChatView {
       const threadChanged = thread !== this.#thread;
       this.#busy = true;
       syncControls();
-      status.setText(kind === 'read' ? 'Reading conversation…' : 'Waiting for the browser…');
+      status.setText(fresh ? this.label('Opening a new chat in Edge…', '正在 Edge 打开新对话…')
+        : kind === 'read' ? this.label('Reading conversation…', '正在读取对话…')
+          : this.label('Waiting for the browser…', '正在等待网页回复…'));
       try {
-        const result = await this.bridge.request(thread, command);
+        const reply = fresh ? await this.bridge.startConversation(this.#provider, text)
+          : { thread: thread!, messages: await this.bridge.request(thread!, command) };
         if (revision !== this.#revision) return;
+        const { messages: result, thread: resolvedThread } = reply;
         this.#turns = result.map(turn => ({ id: turn.id, role: turn.role, text: webMessageMarkdown(root.ownerDocument, turn.html) }));
         if (command.kind !== 'read') {
           composer.value = '';
           this.#editId = null;
         }
-        this.#thread = thread;
-        this.#provider = getWebProvider(new URL(thread).hostname) ?? this.#provider;
-        address.value = thread;
+        this.#thread = resolvedThread;
+        this.#restoredThread = '';
+        this.#provider = getWebProvider(new URL(resolvedThread).hostname) ?? this.#provider;
+        address.value = resolvedThread;
         address.hidden = true;
         if (threadChanged) this.#editId = null;
         this.app.workspace.requestSaveLayout();
         await render();
-        status.setText(`${result.length} visible messages loaded.`);
+        status.setText(this.label(`${result.length} messages loaded.`, `已载入 ${result.length} 条消息。`));
       } catch (error) {
         if (revision === this.#revision) status.setText(error instanceof Error ? error.message : String(error));
       } finally {
@@ -331,7 +355,6 @@ export class WebChatView {
         }
       }
     };
-    setup.createEl('p', { text: this.label('Connect a conversation tab to start.', '连接一个网页对话标签页。') });
     const setupButton = setup.createEl('button', { text: this.label('Set up Web Chat', '配置 Web Chat'), attr: { type: 'button' } });
     setupButton.addEventListener('click', this.settings);
     address.addEventListener('keydown', event => {
@@ -348,27 +371,31 @@ export class WebChatView {
       syncControls();
       const threads = providerThreads();
       const explicit = parseChatThread(address.value);
-      const candidate = explicit && threads.includes(explicit) ? explicit
-        : !address.value && threads.length === 1 ? threads[0] : '';
+      const candidate = explicit && threads.includes(explicit) ? explicit : '';
       if (!root.hidden && !this.#busy && !this.#thread && candidate && candidate !== autoLoaded) {
         autoLoaded = candidate;
         void update('read');
       }
     };
-    this.#providerChanged = provider => {
-      if (composer.value.trim()) {
-        new Notice(this.label('Clear or send the current draft first.', '请先发送或清空当前草稿。'));
-        return;
-      }
-      this.#provider = provider;
+    const resetConversation = () => {
       this.#thread = '';
       this.#restoredThread = '';
       this.#turns = [];
       this.#editId = null;
       address.value = '';
       autoLoaded = '';
+      this.app.workspace.requestSaveLayout();
       void render();
       refreshConnection();
+    };
+    this.#providerChanged = provider => {
+      if (composer.value.trim() && (this.#editId || this.#thread)) {
+        new Notice(this.label('Clear or send the current draft first.', '请先发送或清空当前草稿。'));
+        return;
+      }
+      this.#provider = provider;
+      resetConversation();
+      status.setText('');
     };
     this.#refreshTimer = window.setInterval(refreshConnection, 1000);
     syncControls();

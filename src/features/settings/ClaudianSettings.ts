@@ -116,6 +116,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
     const providerButtons = new Map<ProviderId, HTMLButtonElement>();
     const providerContents = new Map<ProviderId, HTMLDivElement>();
     const renderedProviderIds = new Set<ProviderId>();
+    let stopWebChatStatus: (() => void) | undefined;
     // Disabled providers keep only their installation card; later sections collapse until enabled.
     const syncProviderEnablement = (providerId: ProviderId): void => {
       providerContents.get(providerId)?.toggleClass(
@@ -132,7 +133,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
       renderedProviderIds.add(providerId);
       providerContent.empty();
       if (providerId === 'web-chat') {
-        this.renderWebChatSettings(providerContent);
+        stopWebChatStatus = this.renderWebChatSettings(providerContent);
         return;
       }
       providerContent.createDiv({
@@ -265,14 +266,27 @@ export class ClaudianSettingTab extends PluginSettingTab {
       this.refreshTitleModelOptions = null;
       this.syncProviderEnablement = null;
       this.showWebChatProvider = null;
+      stopWebChatStatus?.();
     };
   }
 
-  private renderWebChatSettings(container: HTMLElement): void {
+  private renderWebChatSettings(container: HTMLElement): (() => void) | undefined {
     const options = this.webChat;
     if (!options) return;
     const chinese = this.host.settings.locale.startsWith('zh');
     const label = (en: string, zh: string) => chinese ? zh : en;
+    const status = new AccessibleSetting(container).setName(label('Connection status', '连接状态'));
+    const feedback = status.descEl.createSpan({ attr: { role: 'status' } });
+    const refresh = () => {
+      const tabs = options.bridge.availableThreads().length;
+      const text = !options.bridge.browserConnected()
+        ? label('Browser not connected. Paste the code in Claudian Web Chat Bridge.', '浏览器未连接，请在 Claudian 扩展中提交配对码。')
+        : tabs ? label(`Browser connected · ${tabs} conversations`, `浏览器已连接 · 检测到 ${tabs} 个对话`)
+          : label('Browser connected · Ready for a new chat', '浏览器已连接 · 可开始新对话');
+      if (feedback.textContent !== text) feedback.setText(text);
+    };
+    refresh();
+    status.addButton(button => button.setButtonText(label('Check connection', '检查连接')).onClick(refresh));
     for (const provider of WEB_PROVIDERS) {
       new AccessibleSetting(container)
         .setName(provider.name)
@@ -293,18 +307,10 @@ export class ClaudianSettingTab extends PluginSettingTab {
             new Notice(label('Pairing code copied.', '已复制配对码。'));
           } catch (error) { new Notice(String(error)); }
         }));
-    const status = new AccessibleSetting(container)
-      .setName(label('Connection status', '连接状态'));
-    const refresh = () => {
-      const tabs = options.bridge.availableThreads().length;
-      status.setDesc(tabs ? label(`${tabs} conversation tabs connected`, `已连接 ${tabs} 个对话标签页`)
-        : label('No conversation tab connected. Open an existing conversation in the paired browser.', '尚未连接对话标签页。请在已配对的浏览器里打开一条网页对话。'));
-    };
-    refresh();
-    status.addButton(button => button.setButtonText(label('Check connection', '检查连接')).onClick(refresh));
     new AccessibleSetting(container)
       .addButton(button => button.setButtonText(label('Open Web Chat', '打开右侧 Web Chat'))
         .onClick(() => { void options.openChat().catch(error => new Notice(String(error))); }));
+    return options.bridge.subscribe(refresh);
   }
 
   private renderGeneralTab(container: HTMLElement): void {

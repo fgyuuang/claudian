@@ -1,5 +1,6 @@
 const webAdapters = {
   'chatgpt.com': {
+    home: '/',
     thread: /^\/c\/[\w-]+\/?$/,
     message: '[data-message-author-role][data-message-id]',
     role: node => node.dataset.messageAuthorRole,
@@ -10,6 +11,7 @@ const webAdapters = {
     stop: () => document.querySelector('button[data-testid="stop-button"]'),
   },
   'chat.deepseek.com': {
+    home: '/',
     thread: /^\/a\/chat\/s\/[\w-]+\/?$/,
     message: 'div.ds-message',
     role: node => node.querySelector('.ds-markdown') ? 'assistant' : 'user',
@@ -29,6 +31,7 @@ const webAdapters = {
     stop: () => document.querySelector('textarea#chat-input:disabled, textarea[placeholder="Message DeepSeek"]:disabled, [aria-label="Stop generating" i], [aria-label="停止生成"], .ds-markdown--streaming'),
   },
   'gemini.google.com': {
+    home: '/app',
     thread: /^\/app\/[\w-]+\/?$/,
     message: '.conversation-container user-query, .conversation-container model-response',
     role: node => node.matches('user-query') ? 'user' : 'assistant',
@@ -46,6 +49,11 @@ const wait = (milliseconds) => new Promise(resolve => setTimeout(resolve, millis
 function currentThread() {
   return adapter?.thread.test(location.pathname)
     ? `${location.origin}${location.pathname.replace(/\/$/, '')}` : null;
+}
+
+function currentPage() {
+  const path = location.pathname === '/' ? '/' : location.pathname.replace(/\/$/, '');
+  return currentThread() ?? (adapter?.home === path ? `${location.origin}${path}` : null);
 }
 
 function getMessages() {
@@ -103,9 +111,12 @@ function readyButton(button) {
   return button && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
 }
 
-async function run(thread, command) {
+async function run(thread, command, fresh) {
+  let submittedToWebsite = false;
+  let boundThread = fresh ? null : thread;
   const verifyThread = () => {
-    if (currentThread() !== thread) throw new Error('The browser tab navigated to a different thread.');
+    if (fresh && submittedToWebsite) boundThread ??= currentThread();
+    if (currentPage() !== (boundThread ?? thread)) throw new Error('The browser tab navigated to a different thread.');
   };
   verifyThread();
   const before = getMessages();
@@ -113,6 +124,7 @@ async function run(thread, command) {
     throw new Error('The webpage is still loading or requires login.');
   }
   const original = snapshot(before);
+  if (fresh && original.length) throw new Error('The new page already has messages. Open a fresh chat.');
   if (command.kind === 'read') return original;
   if (adapter.stop()) throw new Error('The webpage is still generating a reply.');
   if ((original.at(-1)?.id ?? '') !== command.tail) {
@@ -152,6 +164,7 @@ async function run(thread, command) {
   }
   verifyThread();
   if (!readyButton(submit)) throw new Error('The webpage did not enable Send. Check the draft in Edge.');
+  submittedToWebsite = true;
   submit.click();
 
   let previous = '';
@@ -171,23 +184,25 @@ async function run(thread, command) {
     }
     stableReads = previous === answer ? stableReads + 1 : 0;
     previous = answer;
-    if (stableReads >= (location.hostname === 'chat.deepseek.com' ? 4 : 2)) return snapshot(messages);
+    if (boundThread && stableReads >= (location.hostname === 'chat.deepseek.com' ? 4 : 2)) return snapshot(messages);
   }
   throw new Error('The webpage did not confirm the new reply. Check the thread in Edge before retrying.');
 }
 
 async function poll() {
-  const thread = currentThread();
+  const thread = currentPage();
   try {
     if (!thread) return;
-    const job = await chrome.runtime.sendMessage({ route: 'claim', thread, title: document.title });
+    const ready = [...document.querySelectorAll(adapter.composer)].some(node => node.getClientRects().length);
+    const job = await chrome.runtime.sendMessage({ route: 'claim', thread, title: document.title, ready });
     if (!job) return;
     const keepalive = setInterval(() => {
       chrome.runtime.sendMessage({ route: 'keepalive', thread }).catch(() => {});
     }, 10000);
     let result;
     try {
-      result = { messages: await run(thread, job.command) };
+      const messages = await run(thread, job.command, job.fresh);
+      result = { messages, conversation: job.fresh ? currentThread() : undefined };
     } catch (error) {
       result = { error: error.message };
     } finally {

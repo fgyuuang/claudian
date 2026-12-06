@@ -1,9 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Claudian Web Chat Bridge",
-  "version": "0.1.0",
-  "permissions": ["storage"],
-  "host_permissions": ["http://127.0.0.1/*"],
+  "version": "0.2.0",
+  "minimum_chrome_version": "120",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://chatgpt.com/*",
+    "https://chat.deepseek.com/*",
+    "https://gemini.google.com/*"
+  ],
   "action": { "default_popup": "pair.html" },
   "background": { "service_worker": "bridge.js" },
   "content_scripts": [{
