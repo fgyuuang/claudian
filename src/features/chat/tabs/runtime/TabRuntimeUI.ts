@@ -21,6 +21,7 @@ import { ComposerPromptSuggestion } from '@/features/chat/composer/ComposerPromp
 import { FileContextManager } from '@/features/chat/composer/FileContextManager';
 import { ImageContextManager } from '@/features/chat/composer/ImageContextManager';
 import { MainChatComposerDropdown } from '@/features/chat/composer/MainChatComposerDropdown';
+import { addObsidianPromptMenu } from '@/features/chat/composer/ObsidianPrompts';
 import { installTextareaSizing } from '@/features/chat/composer/textareaSizing';
 import { createInputToolbar } from '@/features/chat/composer/toolbar/InputToolbar';
 import { NavigationSidebar } from '@/features/chat/navigation/NavigationSidebar';
@@ -392,6 +393,12 @@ export function buildTabRuntimeUI(
   projectChip.refresh();
 
   const toolbar = buildInputToolbar(core, options, runtimeRef, onUserModified);
+  addObsidianPromptMenu(dom.navRowEl, (prompt) => {
+    const tab = runtimeRef.current();
+    if (!tab || !options.isRuntimeLive(tab)) return;
+    onUserModified();
+    tab.composer.appendText(prompt);
+  });
   const contextManagers = buildContextManagers(
     options,
     core,

@@ -1,0 +1,37 @@
+.claudian-web-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  height: 100%;
+  overflow: hidden;
+}
+
+.claudian-web-chat-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+}
+
+.claudian-web-chat-controls input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.claudian-web-chat-transcript {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.claudian-web-chat-turn {
+  padding: var(--size-4-3) 0;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.claudian-web-chat textarea {
+  flex-shrink: 0;
+  resize: vertical;
+  max-height: 35%;
+}

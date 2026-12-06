@@ -9,6 +9,7 @@ export interface ForkContext {
   sourceProviderState?: Record<string, unknown>;
   sourceSelectedModel?: string;
   resumeAt: string;
+  draft?: string;
   sourceTitle?: string;
   /** 1-based index used for fork title suffix (counts only canonical user messages). */
   forkAtUserMessage?: number;

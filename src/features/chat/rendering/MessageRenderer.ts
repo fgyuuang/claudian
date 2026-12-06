@@ -3,8 +3,9 @@ import { type Component, Notice } from 'obsidian';
 import { getUserDisplayText } from '@/core/prompt/promptContext';
 import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
 import { DEFAULT_CHAT_PROVIDER_ID, type ProviderCapabilities, type ProviderSubagentLifecycleAdapter } from '@/core/providers/types';
-import type { ChatMessage, ImageAttachment, SubagentInfo, ToolCallInfo } from '@/core/types';
+import { type ChatMessage, type ImageAttachment, isCanonicalUserMessage, type SubagentInfo, type ToolCallInfo } from '@/core/types';
 import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
+import { saveChatNote } from '@/features/chat/notes/saveChatNote';
 import { renderCitationGroup } from '@/features/chat/rendering/CitationRenderer';
 import { MarkdownContentRenderer, type RenderContentOptions } from '@/features/chat/rendering/markdown/MarkdownContentRenderer';
 import { type MessageActionCallbacks, MessageActions } from '@/features/chat/rendering/MessageActions';
@@ -121,6 +122,7 @@ export class MessageRenderer {
     branchActions?: MessageActionCallbacks['branches'],
     /** Opens a session from a transcript link; omitted where the presentation cannot navigate. */
     openConversation?: (conversationId: string) => Promise<void>,
+    editLatest?: MessageActionCallbacks['editLatest'],
   ) {
     this.app = plugin.app;
     this.#openConversation = openConversation;
@@ -145,6 +147,8 @@ export class MessageRenderer {
       rewind: rewindCallback,
       fork: forkCallback,
       branches: branchActions,
+      editLatest,
+      saveNote: async (answer, prompt) => { await saveChatNote(this.app, answer, prompt); },
     }, () => this.#earlier !== null);
     this.#finalizer = new ResponseFinalizer(
       id => this.findMessageEl(id),
@@ -525,7 +529,18 @@ export class MessageRenderer {
     if (!msgEl || !contentEl) return;
     const finalized = this.#finalizer.finalize(msgEl, contentEl, msg, messages, collapse, index);
     if (finalized === null) return;
-    this.#actions.decorateResponse(msgEl, contentEl, msg, finalized.answer);
+    const position = index ?? messages.findIndex(message => message.id === msg.id);
+    let prompt: ChatMessage | undefined;
+    if (!msg.isAutomaticResponse) {
+      for (let i = position - 1; i >= 0; i--) {
+        const message = messages[i];
+        if (isCanonicalUserMessage(message)) {
+          prompt = message;
+          break;
+        }
+      }
+    }
+    this.#actions.decorateResponse(msgEl, contentEl, msg, finalized.answer, prompt && getUserDisplayText(prompt));
   }
 
   #hasVisibleContent(msg: ChatMessage): boolean {

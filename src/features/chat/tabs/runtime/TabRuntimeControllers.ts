@@ -1,5 +1,7 @@
-import type { Component } from 'obsidian';
+import { type Component, Notice } from 'obsidian';
 
+import { getUserDisplayText } from '@/core/prompt/promptContext';
+import { isCanonicalUserMessage } from '@/core/types';
 import { ComposerDraftController } from '@/features/chat/composer/ComposerDraftController';
 import { PromptHistoryNavigation } from '@/features/chat/composer/PromptHistoryNavigation';
 import { BrowserSelectionController } from '@/features/chat/input/BrowserSelectionController';
@@ -36,18 +38,42 @@ export function buildTabRuntimeControllers(
   const model = core.session.runtime.model;
   const { conversationController, inputController, streamController, inlinePrompts } = model;
   const sideChatController = core.session.runtime.sideChat;
-  const renderer = new MessageRenderer(plugin, component, dom.messagesEl,
-    (id, mode) => conversationController.rewind(id, mode),
-    forkRequestCallback ? id => handleForkRequest({
+  const fork = forkRequestCallback ? (id: string, draft?: string) => handleForkRequest({
       get conversationId() { return core.session.runtime.conversationId; },
       get providerId() { return core.session.runtime.providerId; },
       get draftModel() { return core.session.runtime.draftModel; },
       state, executionCoordinator: core.executionCoordinator,
-    }, plugin, id, forkRequestCallback, () => !core.session.runtime.isDisposed) : undefined,
+    }, plugin, id, context => forkRequestCallback({ ...context, draft }), () => !core.session.runtime.isDisposed) : undefined;
+  const renderer = new MessageRenderer(plugin, component, dom.messagesEl,
+    (id, mode) => conversationController.rewind(id, mode),
+    fork,
     () => getSessionCapabilities(core, plugin),
     { navigate: (id, branchId) => conversationController.navigateBranch(id, branchId),
       isBusy: () => !core.session.canNavigateConversation },
-    async id => { if (isRuntimeLive(runtimeRef.requirePublished())) await openConversation(id); });
+    async id => { if (isRuntimeLive(runtimeRef.requirePublished())) await openConversation(id); },
+    async id => {
+      const tab = runtimeRef.current();
+      if (!tab || !isRuntimeLive(tab) || !core.session.canNavigateConversation || sideChatController.destination !== 'main') {
+        new Notice('Wait for the current conversation to finish.');
+        return;
+      }
+      if (dom.inputEl.value.trim()) {
+        new Notice('Keep or clear the current draft before editing a sent question.');
+        return;
+      }
+      const messages = state.messages;
+      const latest = [...messages].reverse().find(isCanonicalUserMessage);
+      if (latest?.id !== id) return;
+      const capabilities = getSessionCapabilities(core, plugin);
+      if (capabilities.supportsRewind) {
+        await conversationController.rewind(id, 'conversation');
+      } else if (fork) {
+        const checkpoint = messages.slice(0, messages.indexOf(latest)).reverse()
+          .find(message => message.role === 'assistant' && message.assistantMessageId);
+        if (checkpoint) await fork(checkpoint.id, getUserDisplayText(latest));
+        else new Notice('This question has no earlier checkpoint. Start a new conversation to revise it.');
+      }
+    });
   options.registerCleanup('tab message renderer', () => renderer.dispose());
   const messageQuoteController = new MessageQuoteController({
     messagesEl: dom.messagesEl,

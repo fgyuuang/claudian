@@ -83,6 +83,7 @@ export async function openForkTarget(
   if (target === 'new-tab') {
     const tab = await forkToNewTab(host, context, sourceLease);
     if (!tab) return;
+    if (context.draft) tab.composer.appendText(context.draft);
     new Notice(t('chat.fork.notice'));
   } else {
     const success = await forkInCurrentTab(host, context, sourceLease);
@@ -111,6 +112,7 @@ async function forkToViewer(
     // The source session must stay current until the fork is shown; the source tab itself may
     // be the preview the fork replaces, so its liveness is not part of that check.
     shown = await host.showInViewer(conversationId, sourceLease.requestTab, () => isForkSourceCurrent(sourceLease));
+    if (shown && context.draft) shown.composer.appendText(context.draft);
   } finally {
     if (!shown) await deleteForkConversation(host, conversationId);
   }
@@ -170,7 +172,10 @@ async function forkInCurrentTab(
   }
   try {
     const target = await host.rebind(sourceLease.requestTab, conversationId, () => isForkRequestCurrent(host, sourceLease));
-    if (target?.conversationId === conversationId && host.membership.isTabStateMutable(target)) return true;
+    if (target?.conversationId === conversationId && host.membership.isTabStateMutable(target)) {
+      if (context.draft) target.composer.appendText(context.draft);
+      return true;
+    }
   } catch (error) {
     await deleteForkConversation(host, conversationId);
     throw error;

@@ -72,7 +72,7 @@ beforeEach(async () => {
   });
 });
 
-it.each([false, true])('collapses completed history above the answer and puts copy, fork, time below it (compaction: %s)', async compaction => {
+it.each([false, true])('collapses history and puts copy, save, fork, and time below the answer (compaction: %s)', async compaction => {
   const { renderer, messagesEl, fork } = setup();
   const historyMessages: ChatMessage[] = [...messages];
   if (compaction) historyMessages.splice(2, 0, {
@@ -105,11 +105,12 @@ it.each([false, true])('collapses completed history above the answer and puts co
 
   const answer = messagesEl.querySelector<HTMLElement>('[data-message-id="a2"]')!;
   const copy = within(answer).getByRole('button', { name: 'Copy message' });
+  const save = within(answer).getByRole('button', { name: 'Save as note' });
   const forkButton = within(answer).getByRole('button', { name: 'Fork conversation' });
   const time = copy.parentElement!.querySelector('.claudian-message-timestamp')!;
   expect(copy.parentElement).toBe(forkButton.parentElement);
   expect(copy.parentElement).toBe(time.parentElement);
-  expect(Array.from(copy.parentElement!.children)).toEqual([copy, forkButton, time]);
+  expect(Array.from(copy.parentElement!.children)).toEqual([copy, save, forkButton, time]);
   fireEvent.click(copy);
   fireEvent.click(forkButton);
   await Promise.resolve();
@@ -525,16 +526,17 @@ it('keeps time after throughput when timestamps are refreshed or toggled', () =>
   const stat = within(messagesEl).getByText('15.8 tok/s');
   const toolbar = stat.parentElement!;
   const copy = within(toolbar).getByRole('button', { name: 'Copy message' });
+  const save = within(toolbar).getByRole('button', { name: 'Save as note' });
   const fork = within(toolbar).getByRole('button', { name: 'Fork conversation' });
   const expectOrder = () => {
-    expect(Array.from(toolbar.children)).toEqual([copy, fork, stat, toolbar.querySelector('.claudian-message-timestamp')]);
+    expect(Array.from(toolbar.children)).toEqual([copy, save, fork, stat, toolbar.querySelector('.claudian-message-timestamp')]);
   };
   expectOrder();
   renderer.refreshMessageTimestamps();
   expectOrder();
   settings.showMessageTimestamps = false;
   renderer.refreshMessageTimestamps();
-  expect(Array.from(toolbar.children)).toEqual([copy, fork, stat]);
+  expect(Array.from(toolbar.children)).toEqual([copy, save, fork, stat]);
   settings.showMessageTimestamps = true;
   renderer.refreshMessageTimestamps();
   renderer.refreshMessageTimestamps();

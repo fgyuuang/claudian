@@ -44,6 +44,8 @@ import {
 import { SessionMessagingService } from './features/chat/session-messaging/SessionMessagingService';
 import { createChatSessionRuntime } from './features/chat/sessions/createChatSessionRuntime';
 import { SessionRuntimePool } from './features/chat/sessions/SessionRuntimePool';
+import { WebChatBridge } from './features/chat/web-chat/WebChatBridge';
+import { WEB_CHAT_VIEW, WebChatView } from './features/chat/web-chat/WebChatView';
 import { createChatFocusCommand } from './features/chat/workspace/ChatFocusCommand';
 import { createChatTabCommands } from './features/chat/workspace/ChatTabCommands';
 import { ChatViewPublisher } from './features/chat/workspace/ChatViewPublisher';
@@ -82,6 +84,7 @@ export default class ClaudianPlugin extends Plugin {
   );
   private readonly agentSkills = new AgentSkillResources(() => this.views.getAllViews());
   private readonly sessionToolEndpoint = new LoopbackSessionToolServer();
+  private readonly webChatBridge = new WebChatBridge();
   private readonly inlineEditSessions = new InlineEditSessionOwner();
   private readonly zenMode = new ZenModeController({
     app: this.app,
@@ -116,6 +119,17 @@ export default class ClaudianPlugin extends Plugin {
         VIEW_TYPE_CLAUDIAN,
         (leaf) => new ClaudianView(leaf, this.chatHost)
       );
+      this.registerView(WEB_CHAT_VIEW, leaf => new WebChatView(leaf, this.webChatBridge));
+      this.addCommand({
+        id: 'open-web-chat',
+        name: 'Open web chat',
+        callback: async () => {
+          const workspace = this.app.workspace;
+          const leaf = workspace.getLeavesOfType(WEB_CHAT_VIEW)[0] ?? workspace.getLeaf('tab');
+          await leaf.setViewState({ type: WEB_CHAT_VIEW, active: true });
+          await workspace.revealLeaf(leaf);
+        },
+      });
       registerFileMenu({
         app: this.app,
         activateView: () => this.views.activateView(),
@@ -185,6 +199,7 @@ export default class ClaudianPlugin extends Plugin {
 
   onunload(): void {
     this.isUnloading = true;
+    this.webChatBridge.close();
     this.sessionMessaging?.beginShutdown();
     this.sessionRuntimes?.beginShutdown();
     // Return any zen presentation to its view before asynchronous shutdown.

@@ -60,6 +60,15 @@ describe.each(copyButtonSources)('%s copy button', (_name, copiedText, render) =
     return within(messagesEl).getByRole('button', { name: 'Copy message' });
   }
 
+  it('copies LaTeX in Obsidian math syntax while retaining code spans', async () => {
+    const writeText = writeTextReturning(() => Promise.resolve());
+    const { messagesEl, actions } = setup();
+    actions.addTextCopyButton(messagesEl.createDiv(), 'Math \\(x\\), code `\\(x\\)`');
+    fireEvent.click(within(messagesEl).getByRole('button', { name: 'Copy message' }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writeText).toHaveBeenCalledWith('Math $x$, code `\\(x\\)`');
+  });
+
   it('shows Copied! after the clipboard write and restores the icon after 1500 ms', async () => {
     const writeText = writeTextReturning(() => Promise.resolve());
     const button = mountButton();

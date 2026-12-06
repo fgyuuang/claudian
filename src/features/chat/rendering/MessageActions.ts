@@ -2,15 +2,18 @@ import { Menu, Notice, setIcon } from 'obsidian';
 
 import type { ChatRewindMode } from '@/core/execution';
 import type { ProviderCapabilities } from '@/core/providers/types';
-import type { ChatMessage } from '@/core/types';
+import { type ChatMessage, isCanonicalUserMessage } from '@/core/types';
 import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
 import { findRewindContext } from '@/features/chat/conversation/rewind';
 import { getResponseElementKind } from '@/features/chat/rendering/ResponseLayout';
 import { formatConversationDirectoryTitle } from '@/features/chat/utils/conversationDirectoryTitle';
 import { t } from '@/i18n/i18n';
 import { bindCopyFeedback } from '@/shared/components/CopyableCodeFence';
+import { normalizeLatexMathDelimiters } from '@/utils/markdownMath';
 
 export interface MessageActionCallbacks {
+  saveNote?: (answer: string, prompt?: string) => Promise<void>;
+  editLatest?: (messageId: string) => Promise<void>;
   rewind?: (messageId: string, mode?: ChatRewindMode) => Promise<void>;
   fork?: (messageId: string) => Promise<void>;
   branches?: {
@@ -67,6 +70,25 @@ export class MessageActions {
     if (text) {
       this.#addUserCopyButton(msgEl, text);
       this.applyTocTitle(msgEl, text);
+      if (isCanonicalUserMessage(msg) && this.callbacks.editLatest
+        && (this.getCapabilities().supportsRewind || this.getCapabilities().supportsFork)) {
+        const editLatest = this.callbacks.editLatest;
+        const button = this.#getOrCreateToolbar(msgEl).createEl('button', {
+          cls: 'claudian-message-edit-btn',
+          attr: { type: 'button', 'aria-label': 'Edit latest question' },
+        });
+        setIcon(button, 'pencil');
+        if (!replay) {
+          this.messagesEl.querySelectorAll<HTMLButtonElement>('.claudian-message-edit-btn').forEach(previous => {
+            if (previous !== button) previous.hidden = true;
+          });
+        } else {
+          const { allMessages, index } = replay;
+          button.hidden = !!allMessages && index !== undefined
+            && allMessages.slice(index + 1).some(isCanonicalUserMessage);
+        }
+        button.addEventListener('click', () => runAction(() => editLatest(msg.id)));
+      }
     }
     if (!replay) {
       if (this.callbacks.rewind || this.callbacks.fork || this.callbacks.branches) {
@@ -93,6 +115,7 @@ export class MessageActions {
     contentEl: HTMLElement,
     msg: ChatMessage,
     answer: string | null,
+    prompt?: string,
   ): void {
     const toolbar = this.#getOrCreateToolbar(msgEl);
     toolbar.empty();
@@ -101,7 +124,28 @@ export class MessageActions {
         child.querySelector('.claudian-text-copy-btn')?.remove();
       }
     }
-    if (answer?.trim()) this.addTextCopyButton(toolbar, answer);
+    if (answer?.trim()) {
+      this.addTextCopyButton(toolbar, answer);
+      const saveNote = this.callbacks.saveNote;
+      if (saveNote && !msg.isInterrupt) {
+        const button = toolbar.createEl('button', {
+          cls: 'claudian-text-copy-btn',
+          attr: { 'aria-label': 'Save as note', type: 'button' },
+        });
+        setIcon(button, 'file-plus');
+        const save = async () => {
+          button.disabled = true;
+          try {
+            await saveNote(answer, prompt);
+          } catch (error) {
+            new Notice(`Could not save note: ${error instanceof Error ? error.message : String(error)}`);
+          } finally {
+            button.disabled = false;
+          }
+        };
+        button.addEventListener('click', () => { void save(); });
+      }
+    }
     if (answer !== null && this.callbacks.fork && msg.assistantMessageId) {
       this.#addForkButton(msgEl, msg.id);
     }
@@ -162,7 +206,7 @@ export class MessageActions {
       },
     });
     setIcon(copyBtn, 'copy');
-    this.#bindCopy(copyBtn, markdown);
+    this.#bindCopy(copyBtn, normalizeLatexMathDelimiters(markdown));
   }
 
   /** Adds rewind once a live prompt's response makes it eligible. */

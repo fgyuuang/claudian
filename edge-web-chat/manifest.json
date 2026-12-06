@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Claudian Web Chat Bridge",
+  "version": "0.1.0",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": { "default_popup": "pair.html" },
+  "background": { "service_worker": "bridge.js" },
+  "content_scripts": [{
+    "matches": ["https://chatgpt.com/*"],
+    "js": ["chatgpt.js"],
+    "run_at": "document_idle"
+  }]
+}
