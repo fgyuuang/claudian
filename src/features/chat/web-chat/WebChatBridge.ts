@@ -6,6 +6,8 @@ import { clearTimeout, setTimeout } from 'node:timers';
 import { parseChatThread, WEB_PROVIDERS, type WebProvider } from './webProviders';
 
 const HOST = '127.0.0.1';
+const AUTO_DISCOVERY_PORT = 43187;
+const BRIDGE_ORIGIN = 'chrome-extension://jhlaalealblicpchjfjbdpchjkaonflk';
 const MAX_BODY = 4 * 1024 * 1024;
 
 export interface WebMessage {
@@ -62,8 +64,11 @@ export class WebChatBridge {
   #opening: Promise<void> | null = null;
   #closed = false;
   #lastBrowserContact = 0;
+  connectionError = false;
   readonly #tabs = new Map<string, { time: number; title: string }>();
   readonly #listeners = new Set<() => void>();
+
+  constructor(private readonly port = AUTO_DISCOVERY_PORT) {}
 
   conversations(): { url: string; title: string }[] {
     const now = Date.now();
@@ -93,17 +98,21 @@ export class WebChatBridge {
     };
   }
 
-  async pairingCode(): Promise<string> {
+  async start(): Promise<number> {
     if (this.#closed) throw new Error('Web Chat is closed.');
     this.#opening ??= new Promise<void>((resolve, reject) => {
       this.#server.once('error', reject);
-      this.#server.listen(0, HOST, () => {
+      this.#server.listen(this.port, HOST, () => {
         this.#port = (this.#server.address() as AddressInfo).port;
         resolve();
       });
+    }).catch((error: unknown) => {
+      this.connectionError = true;
+      for (const notify of this.#listeners) notify();
+      throw error;
     });
     await this.#opening;
-    return `${this.#port}:${this.#token}`;
+    return this.#port!;
   }
 
   async request(thread: string, command: WebCommand): Promise<WebMessage[]> {
@@ -116,7 +125,7 @@ export class WebChatBridge {
   }
 
   async #request(thread: string, command: WebCommand, fresh: boolean): Promise<WebReply> {
-    await this.pairingCode();
+    await this.start();
     if (this.#closed || this.#pending) throw new Error('Web Chat is unavailable or busy.');
     return new Promise((resolve, reject) => {
       const finish: Pending['finish'] = (error, value) => {
@@ -128,7 +137,7 @@ export class WebChatBridge {
       };
       let timer = setTimeout(() => finish(new Error(fresh
         ? 'Edge did not report a ready new chat. Check the website and sign in if prompted.'
-        : 'No paired Edge tab claimed this thread. Open it in Edge and check the connection.')),
+        : 'No connected Edge tab claimed this thread. Open it in Edge and check the connection.')),
       fresh ? 55_000 : 10_000);
       this.#pending = {
         id: randomBytes(12).toString('hex'), thread, command, fresh, claimed: false, opening: false,
@@ -153,8 +162,18 @@ export class WebChatBridge {
 
   async #handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const origin = req.headers.origin;
-    if (req.headers.host !== `${HOST}:${this.#port}` || (origin && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin))
-      || req.headers.authorization !== `Bearer ${this.#token}` || this.#closed) {
+    if (req.headers.host !== `${HOST}:${this.#port}` || origin !== BRIDGE_ORIGIN || this.#closed) {
+      res.writeHead(403).end();
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/discover' && req.headers['x-claudian-worker'] === '1'
+      && req.headers['content-type'] === 'application/json') {
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        .end(JSON.stringify({ protocol: 1, token: this.#token }));
+      return;
+    }
+    if (req.headers.authorization !== `Bearer ${this.#token}`) {
       res.writeHead(403).end();
       return;
     }

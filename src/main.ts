@@ -123,7 +123,9 @@ export default class ClaudianPlugin extends Plugin {
         })
       );
       this.app.workspace.onLayoutReady(() => {
-        if (!this.isUnloading) this.app.workspace.detachLeavesOfType(WEB_CHAT_VIEW);
+        if (this.isUnloading) return;
+        this.app.workspace.detachLeavesOfType(WEB_CHAT_VIEW);
+        void this.webChatBridge.start().catch(() => undefined);
       });
       this.addCommand({
         id: 'open-web-chat',

@@ -1,4 +1,4 @@
-import { type App, type Component, MarkdownView, Menu, Notice, setIcon } from 'obsidian';
+import { type App, type Component, MarkdownView, Menu, Notice, setIcon, setTooltip } from 'obsidian';
 
 import { formatObsidianPrompt, OBSIDIAN_PROMPTS } from '@/features/chat/composer/ObsidianPrompts';
 import { importOphelExport } from '@/features/chat/notes/importOphelExport';
@@ -72,8 +72,12 @@ export class WebChatView {
     this.#root = root;
     root.empty();
     root.addClass('claudian-web-chat');
-    const threadRow = root.createDiv({ cls: 'claudian-web-chat-controls' });
-    const address = threadRow.createEl('input', {
+    const header = root.createDiv({ cls: 'claudian-web-chat-header' });
+    const threadRow = header.createDiv({ cls: 'claudian-web-chat-controls claudian-web-chat-actions' });
+    const leftActions = threadRow.createDiv({ cls: 'claudian-web-chat-controls' });
+    const connection = threadRow.createDiv({ cls: 'claudian-web-chat-connection', attr: { role: 'status' } });
+    const rightActions = threadRow.createDiv({ cls: 'claudian-web-chat-controls' });
+    const address = header.createEl('input', {
       type: 'url', attr: { 'aria-label': 'Conversation URL' },
     });
     address.hidden = true;
@@ -85,20 +89,25 @@ export class WebChatView {
     const footer = root.createDiv({ cls: 'claudian-web-chat-footer' });
     const quick = footer.createDiv({ cls: 'claudian-web-chat-prompts' });
     const input = footer.createDiv({ cls: 'claudian-web-chat-input' });
+    const inputHeader = input.createDiv({ cls: 'claudian-web-chat-input-header' });
+    inputHeader.createEl('strong', { text: 'Web chat' });
+    const contextLabel = inputHeader.createSpan({ cls: 'claudian-web-chat-context' });
+    contextLabel.hidden = true;
+    let contextDraft = '';
     const composer = input.createEl('textarea', {
       attr: { 'aria-label': this.label('Message', '消息'), rows: '3', placeholder: this.label('Ask about your notes…', '就当前笔记或选段提问…') },
     });
     const toolbar = input.createDiv({ cls: 'claudian-web-chat-controls' });
-    const connection = footer.createDiv({ cls: 'claudian-web-chat-connection', attr: { role: 'status' } });
-    const status = root.createDiv({ attr: { role: 'status', 'aria-live': 'polite' } });
+    const status = footer.createDiv({ cls: 'claudian-web-chat-feedback', attr: { role: 'status', 'aria-live': 'polite' } });
     const button = (parent: HTMLElement, label: string, icon: string, action: () => unknown) => {
       const el = parent.createEl('button', { attr: { type: 'button', 'aria-label': label } });
       setIcon(el, icon);
+      setTooltip(el, label);
       el.addEventListener('click', () => { void action(); });
       return el;
     };
     const openBrowser = (url: string) => window.open(url);
-    const newChat = button(threadRow, this.label('New conversation', '新建对话'), 'plus', () => {
+    const newChat = button(leftActions, this.label('New conversation', '新建对话'), 'plus', () => {
       if (this.#busy) return;
       if (this.#editId) {
         new Notice(this.label('Finish or cancel editing before starting a conversation.', '请先完成或取消编辑。'));
@@ -108,8 +117,7 @@ export class WebChatView {
       status.setText(this.label('New conversation', '新对话'));
       composer.focus();
     });
-    const refresh = button(threadRow, this.label('Refresh conversation', '刷新对话'), 'refresh-cw', () => update('read'));
-    button(threadRow, this.label('Choose an open conversation', '选择已打开的对话'), 'history', () => {
+    button(leftActions, this.label('Choose an open conversation', '选择已打开的对话'), 'history', () => {
       const menu = new Menu();
       for (const { url, title } of this.bridge.conversations()) {
         const provider = getWebProvider(new URL(url).hostname);
@@ -121,10 +129,10 @@ export class WebChatView {
       const rect = threadRow.getBoundingClientRect();
       menu.showAtPosition({ x: rect.left, y: rect.bottom });
     });
-    button(threadRow, this.label('Open conversation in browser', '在浏览器打开'), 'external-link', () => {
+    button(rightActions, this.label('Open conversation in browser', '在浏览器打开'), 'external-link', () => {
       openBrowser(parseChatThread(address.value) ?? this.#provider.home);
     });
-    button(threadRow, this.label('Web Chat provider settings', 'Web Chat 供应商设置'), 'sliders-horizontal', this.settings);
+    button(rightActions, this.label('Web Chat provider settings', 'Web Chat 供应商设置'), 'sliders-horizontal', this.settings);
     for (const { label, prompt } of OBSIDIAN_PROMPTS) {
       const [zh, en] = label.split(' / ');
       const chip = quick.createEl('button', { text: this.label(en, zh), attr: { type: 'button' } });
@@ -135,7 +143,7 @@ export class WebChatView {
         composer.focus();
       });
     }
-    button(toolbar, 'Insert note context', 'paperclip', () => {
+    const attach = button(toolbar, this.label('Insert note context', '插入笔记上下文'), 'paperclip', () => {
       if (this.#busy) return;
       const workspace = this.app.workspace;
       const menu = new Menu();
@@ -148,6 +156,8 @@ export class WebChatView {
           const note = selection || editor.getValue();
           const context = `Source: [[${file.path}]] (${selection ? 'selected passage' : 'open note'})\n\n${note}`;
           composer.value += `${composer.value.trim() ? '\n\n' : ''}${context}`;
+          contextDraft = context;
+          contextLabel.setText(selection ? this.label('Selection', '笔记选段') : file.basename);
           syncControls();
           composer.focus();
         }));
@@ -159,7 +169,8 @@ export class WebChatView {
       const rect = toolbar.getBoundingClientRect();
       menu.showAtPosition({ x: rect.left, y: rect.top });
     });
-    const send = button(toolbar, 'Send message', 'send', () => update(this.#editId ? 'edit' : 'send'));
+    const send = button(toolbar, 'Send message', 'arrow-up', () => update(this.#editId ? 'edit' : 'send'));
+    send.addClass('claudian-web-chat-send');
     const model = toolbar.createEl('button', {
       cls: 'claudian-web-chat-model claudian-model-btn',
       attr: { type: 'button', 'aria-haspopup': 'menu' },
@@ -196,12 +207,18 @@ export class WebChatView {
       connection.toggleClass('is-connected', paired);
       const feedback = !paired ? this.label('Browser not connected', '浏览器未连接')
         : connected ? this.label('Conversation detected', '已连接 · 已检测到网页对话')
-          : this.label('Paired · Ready for a new chat', '已配对 · 可开始新对话');
-      if (connection.textContent !== feedback) connection.setText(feedback);
+          : this.label('Connected · Ready for a new chat', '已连接 · 可开始新对话');
+      if (connection.textContent !== 'Web chat') connection.setText('Web chat');
+      connection.setAttribute('aria-label', feedback);
+      const setupMessage = this.bridge.connectionError
+        ? this.label('Local bridge unavailable', '本机中继不可用')
+        : paired ? feedback : this.label('Waiting for Claudian Web Chat Bridge', '正在等待浏览器扩展连接');
+      if (bridgeStatus.textContent !== setupMessage) bridgeStatus.setText(setupMessage);
       modelLabel.setText(`web/${this.#provider.id}`);
       model.setAttribute('aria-label', `Model: ${this.#provider.name}`);
       model.setAttribute('aria-description', feedback);
-      refresh.disabled = this.#busy || !this.#thread;
+      attach.disabled = this.#busy;
+      contextLabel.hidden = !contextDraft || !composer.value.includes(contextDraft);
       newChat.disabled = this.#busy;
       setupButton.hidden = paired;
       address.disabled = this.#busy;
@@ -277,27 +294,28 @@ export class WebChatView {
       } catch (error) { new Notice(String(error)); }
     };
     toolbar.appendChild(send);
-    button(threadRow, this.label('Export conversation', '导出对话'), 'download', () => exportChat());
     const importFile = toolbar.createEl('input', { type: 'file', attr: { accept: '.md,.zip' } });
     importFile.hidden = true;
-    button(threadRow, this.label('Import Ophel export', '导入 Ophel'), 'file-up', () => importFile.click());
     importFile.addEventListener('change', () => {
       const file = importFile.files?.[0];
       importFile.value = '';
       if (!file || !/\.(?:md|zip)$/i.test(file.name)) return;
       void importOphelExport(this.app, file).catch((error: unknown) => new Notice(String(error)));
     });
-    button(threadRow, this.label('Save a turn', '保存一轮为笔记'), 'file-plus', () => {
+    const exportButton = button(rightActions, this.label('Conversation actions', '导出与对话操作'), 'download', () => {
       const menu = new Menu();
+      if (this.#thread) menu.addItem(item => item.setIcon('refresh-cw').setTitle(this.label('Refresh conversation', '刷新对话')).onClick(() => update('read')));
+      if (this.#turns.length) menu.addItem(item => item.setIcon('download').setTitle(this.label('Export conversation', '导出整段对话')).onClick(() => exportChat()));
+      menu.addItem(item => item.setIcon('file-up').setTitle(this.label('Import Ophel export', '导入 Ophel')).onClick(() => importFile.click()));
       for (const [index, turn] of this.#turns.entries()) {
         if (turn.role !== 'user') continue;
         const next = this.#turns[index + 1];
-        menu.addItem(item => item.setTitle(turn.text.slice(0, 64)).onClick(() => {
+        menu.addItem(item => item.setIcon('file-plus').setTitle(`${this.label('Save turn', '保存此轮')} · ${turn.text.slice(0, 48)}`).onClick(() => {
           void exportChat(next?.role === 'assistant' ? [turn, next] : [turn]);
         }));
       }
-      const rect = toolbar.getBoundingClientRect();
-      menu.showAtPosition({ x: rect.left, y: rect.top });
+      const rect = exportButton.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom });
     });
 
     const update = async (kind: WebCommand['kind']) => {
@@ -355,7 +373,8 @@ export class WebChatView {
         }
       }
     };
-    const setupButton = setup.createEl('button', { text: this.label('Set up Web Chat', '配置 Web Chat'), attr: { type: 'button' } });
+    const bridgeStatus = setup.createDiv({ cls: 'claudian-web-chat-setup-status', attr: { role: 'status' } });
+    const setupButton = setup.createEl('button', { text: this.label('Connection settings', '连接设置'), attr: { type: 'button' } });
     setupButton.addEventListener('click', this.settings);
     address.addEventListener('keydown', event => {
       if (event.key === 'Enter') void update('read');

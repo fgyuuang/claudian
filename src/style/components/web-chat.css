@@ -22,7 +22,42 @@
   gap: var(--size-4-2);
   height: 100%;
   overflow: hidden;
-  padding: 0 var(--size-4-3) var(--size-4-2);
+  padding: var(--size-4-3);
+  background: var(--background-secondary);
+}
+
+.claudian-web-chat-header {
+  display: grid;
+  gap: var(--size-4-2);
+  padding-bottom: var(--size-4-2);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.claudian-web-chat-header input { width: 100%; }
+
+.claudian-web-chat-controls.claudian-web-chat-actions {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+
+.claudian-web-chat-actions > :last-child {
+  justify-content: flex-end;
+}
+
+.claudian-web-chat :is(.claudian-web-chat-controls, .claudian-web-chat-setup) button:not(.claudian-web-chat-model, [hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 var(--size-4-1);
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+}
+
+.claudian-web-chat :is(.claudian-web-chat-controls, .claudian-web-chat-setup) button:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
 }
 
 .claudian-web-chat-controls {
@@ -38,10 +73,13 @@
 }
 
 .claudian-web-chat-connection {
-  padding-inline: var(--size-4-1);
+  padding: var(--size-4-1) var(--size-4-2);
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-hover);
   color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-  overflow-wrap: anywhere;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
 }
 
 .claudian-web-chat-connection::before {
@@ -61,7 +99,10 @@
 .claudian-web-chat-setup {
   color: var(--text-muted);
   margin: var(--size-4-4) 0;
+  font-size: var(--font-ui-small);
 }
+
+.claudian-web-chat-setup-status { padding-block: var(--size-4-2); }
 
 .claudian-web-chat-transcript {
   flex: 1;
@@ -89,12 +130,38 @@
 
 .claudian-web-chat-prompts button {
   font-size: var(--font-ui-smaller);
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-hover);
+  max-width: 100%;
+  white-space: normal;
 }
 
 .claudian-web-chat-input {
   border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-m);
-  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  padding: var(--size-4-3);
+  background: var(--background-primary);
+}
+
+.claudian-web-chat-input:focus-within { border-color: var(--interactive-accent); }
+
+.claudian-web-chat-input-header {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+
+.claudian-web-chat-context {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+  padding: 2px var(--size-4-2);
 }
 
 .claudian-web-chat-input textarea {
@@ -105,7 +172,27 @@
   max-height: 12rem;
   border: 0;
   background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
 }
+
+.claudian-web-chat-input textarea:is(:hover, :focus) {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.claudian-web-chat .claudian-web-chat-send {
+  margin-inline-start: auto;
+  color: var(--interactive-accent);
+}
+
+.claudian-web-chat-feedback {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+.claudian-web-chat-feedback:empty { display: none; }
 
 .claudian-web-chat-controls .claudian-web-chat-model {
   display: inline-flex;
@@ -114,6 +201,17 @@
   margin-inline-end: auto;
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  background: transparent;
+  box-shadow: none;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.claudian-web-chat-model > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .claudian-web-history {

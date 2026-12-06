@@ -279,8 +279,10 @@ export class ClaudianSettingTab extends PluginSettingTab {
     const feedback = status.descEl.createSpan({ attr: { role: 'status' } });
     const refresh = () => {
       const tabs = options.bridge.availableThreads().length;
-      const text = !options.bridge.browserConnected()
-        ? label('Browser not connected. Paste the code in Claudian Web Chat Bridge.', '浏览器未连接，请在 Claudian 扩展中提交配对码。')
+      const text = options.bridge.connectionError
+        ? label('Local bridge unavailable. Check for another open vault running Claudian.', '本机中继不可用，请检查是否有另一个 Vault 正在运行 Claudian。')
+        : !options.bridge.browserConnected()
+          ? label('Waiting for the Claudian extension in Edge', '正在等待 Edge 中的 Claudian 扩展')
         : tabs ? label(`Browser connected · ${tabs} conversations`, `浏览器已连接 · 检测到 ${tabs} 个对话`)
           : label('Browser connected · Ready for a new chat', '浏览器已连接 · 可开始新对话');
       if (feedback.textContent !== text) feedback.setText(text);
@@ -297,16 +299,6 @@ export class ClaudianSettingTab extends PluginSettingTab {
     new AccessibleSetting(container)
       .setName(label('Browser extension', '浏览器扩展'))
       .setDesc(label('Install Claudian Web Chat Bridge in Edge. After loading the extension, refresh open conversation tabs.', '请在 Edge 安装 Claudian Web Chat Bridge。加载扩展后，请刷新已打开的对话标签页。'));
-    new AccessibleSetting(container)
-      .setName(label('Pair with Edge', '与 Edge 配对'))
-      .setDesc(label('Paste the pairing code into the Claudian extension popup.', '将配对码粘贴到 Edge 工具栏的 Claudian 扩展弹窗。'))
-      .addButton(button => button.setButtonText(label('Copy pairing code', '复制配对码'))
-        .onClick(async () => {
-          try {
-            await navigator.clipboard.writeText(await options.bridge.pairingCode());
-            new Notice(label('Pairing code copied.', '已复制配对码。'));
-          } catch (error) { new Notice(String(error)); }
-        }));
     new AccessibleSetting(container)
       .addButton(button => button.setButtonText(label('Open Web Chat', '打开右侧 Web Chat'))
         .onClick(() => { void options.openChat().catch(error => new Notice(String(error))); }));

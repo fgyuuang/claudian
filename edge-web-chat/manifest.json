@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Claudian Web Chat Bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtlHjdg0sxUwqONsLnMd44bmuEyyeo2AAxB6PGinqJt1O3bdkBkcUIy0BkWKolaBZ5U8IafDP3R9zU+pjXY+dP8nwy7HXeTVtn0zp/aeVAw1osveE0SIThSPCrwazdOcs//3RGi0eznmcRcSveA9z1vpOwC3KOP2QOI9gsGs3tPulmUCcNZOJ4c9iOIB88kqvlyfQ928jxeYJ8AsKQ8/pPqILNQWvSZo/zziu/0mYz4xEdwuHpohGbmNfEH/elgRBLURDHfucnaF+sUYoiK9ZX42RrBr6w6Et4ib3PjZ+DESDtxey/KMoO5Mf36rbMfuyZKvmZUmOxVNnWVXqYwbDUwIDAQAB",
   "minimum_chrome_version": "120",
-  "permissions": ["storage", "alarms"],
+  "permissions": ["alarms"],
   "host_permissions": [
     "http://127.0.0.1/*",
     "https://chatgpt.com/*",

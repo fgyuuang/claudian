@@ -3,16 +3,27 @@ import { WebChatBridge } from '@/features/chat/web-chat/WebChatBridge';
 const thread = 'https://chatgpt.com/c/test-thread';
 
 it('restricts claims to the paired browser and the bound thread, then delivers one edit result', async () => {
-  const bridge = new WebChatBridge();
+  const bridge = new WebChatBridge(0);
   try {
-    const [port, token] = (await bridge.pairingCode()).split(':');
-    const post = (route: string, payload: object, auth = token, origin?: string) =>
+    const port = await bridge.start();
+    const extensionOrigin = 'chrome-extension://jhlaalealblicpchjfjbdpchjkaonflk';
+    const discovery = (origin: string) => fetch(`http://127.0.0.1:${port}/discover`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin, 'x-claudian-worker': '1' },
+      body: '{}',
+    });
+    expect((await discovery('https://chatgpt.com')).status).toBe(403);
+    expect((await discovery('chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).status).toBe(403);
+    const reply = await discovery(extensionOrigin);
+    expect(reply.status).toBe(200);
+    const { token } = await reply.json() as { token: string };
+    const post = (route: string, payload: object, auth = token, origin = extensionOrigin) =>
       fetch(`http://127.0.0.1:${port}/${route}`, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${auth}`,
           'content-type': 'application/json',
-          ...(origin ? { origin } : {}),
+          origin,
         },
         body: JSON.stringify(payload),
       });
