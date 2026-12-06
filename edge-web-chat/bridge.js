@@ -9,9 +9,6 @@ function claudianOwnsBrowser() {
   return claudianClaiming || claudianJobs.size > 0;
 }
 
-// The combined build assigns this to the Zotero worker's admission state.
-let zoteroOwnsBrowser = () => false;
-
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!message || !['claim', 'result', 'keepalive'].includes(message.route)) return false;
   if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab
@@ -22,7 +19,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const tab = sender.tab.id;
     if (message.route === 'keepalive') return null;
     if (message.route === 'claim') {
-      if (claudianOwnsBrowser() || zoteroOwnsBrowser()) return null;
+      if (claudianOwnsBrowser()) return null;
       claudianClaiming = true;
     } else if (claudianJobs.get(tab)?.id !== message.id) {
       return null;

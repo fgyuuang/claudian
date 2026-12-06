@@ -282,7 +282,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
     }
     new AccessibleSetting(container)
       .setName(label('Browser extension', '浏览器扩展'))
-      .setDesc(label('Use the combined Sync for Zotero extension or the standalone Claudian extension. After reloading the extension, refresh open conversation tabs.', '支持 Sync for Zotero 兼容版和 Claudian 独立扩展。重新加载扩展后，请刷新已打开的对话标签页。'));
+      .setDesc(label('Install Claudian Web Chat Bridge in Edge. After loading the extension, refresh open conversation tabs.', '请在 Edge 安装 Claudian Web Chat Bridge。加载扩展后，请刷新已打开的对话标签页。'));
     new AccessibleSetting(container)
       .setName(label('Pair with Edge', '与 Edge 配对'))
       .setDesc(label('Paste the pairing code into the Claudian extension popup.', '将配对码粘贴到 Edge 工具栏的 Claudian 扩展弹窗。'))
